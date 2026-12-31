@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <!-- Top input paper sheet -->
+  <path d="M 66 84 V 36 A 8 8 0 0 1 74 28 H 182 A 8 8 0 0 1 190 36 V 84 Z"
+        fill="#FFFFFF" stroke="#000000" stroke-width="14" stroke-linejoin="round" stroke-linecap="round" />
+
+  <!-- Main printer chassis -->
+  <rect x="28" y="80" width="200" height="104" rx="22" ry="22"
+        fill="#FFFFFF" stroke="#000000" stroke-width="14" stroke-linejoin="round" />
+
+  <!-- Status indicator dot -->
+  <circle cx="194" cy="114" r="9" fill="#000000" />
+
+  <!-- Paper output slot -->
+  <rect x="48" y="141" width="160" height="14" rx="7" ry="7" fill="#000000" />
+
+  <!-- Bottom output paper sheet (overlaps lower chassis edge cleanly) -->
+  <path d="M 66 148 H 190 V 218 A 10 10 0 0 1 180 228 H 76 A 10 10 0 0 1 66 218 Z"
+        fill="#FFFFFF" stroke="#000000" stroke-width="14" stroke-linejoin="round" stroke-linecap="round" />
+
+  <!-- Printed lines on output sheet -->
+  <line x1="92" y1="177" x2="164" y2="177"
+        stroke="#000000" stroke-width="11" stroke-linecap="round" />
+  <line x1="92" y1="201" x2="142" y2="201"
+        stroke="#000000" stroke-width="11" stroke-linecap="round" />
+</svg>

@@ -1,0 +1,439 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="YesVirtualPrinter.UI.Themes.WorkbenchTheme">
+  <Styles.Resources>
+    <ResourceDictionary>
+      <!-- Typography -->
+      <FontFamily x:Key="WbFontUi">fonts:YesVirtualPrinter#Roboto, fonts:YesVirtualPrinter#Noto Sans SC</FontFamily>
+      <FontFamily x:Key="WbFontMono">fonts:YesVirtualPrinter#Roboto Mono, fonts:YesVirtualPrinter#Noto Sans SC</FontFamily>
+
+      <!-- Palette Colors -->
+      <Color x:Key="WbBgBaseColor">#12151A</Color>
+      <Color x:Key="WbBgSurfaceColor">#181C23</Color>
+      <Color x:Key="WbBgHeaderColor">#1F242D</Color>
+      <Color x:Key="WbBgWellColor">#0D1014</Color>
+      <Color x:Key="WbBgElevatedColor">#262C37</Color>
+      <Color x:Key="WbBgHoverColor">#2E3644</Color>
+      <Color x:Key="WbBgSelectedColor">#1E3A5F</Color>
+
+      <Color x:Key="WbBorderHairlineColor">#2A313D</Color>
+      <Color x:Key="WbBorderStrongColor">#3A4354</Color>
+
+      <Color x:Key="WbTextPrimaryColor">#E6EBF2</Color>
+      <Color x:Key="WbTextSecondaryColor">#9BA6B8</Color>
+      <Color x:Key="WbTextMutedColor">#6E7889</Color>
+
+      <Color x:Key="WbAccentPrimaryColor">#3B82F6</Color>
+      <Color x:Key="WbAccentPrimaryHoverColor">#2563EB</Color>
+      <Color x:Key="WbAccentPrimaryPressedColor">#1D4ED8</Color>
+
+      <Color x:Key="WbStatusSuccessColor">#10B981</Color>
+      <Color x:Key="WbStatusSuccessTintColor">#103329</Color>
+      <Color x:Key="WbStatusSuccessTextColor">#6EE7B7</Color>
+
+      <Color x:Key="WbStatusWarningColor">#F59E0B</Color>
+      <Color x:Key="WbStatusWarningTintColor">#2D2212</Color>
+      <Color x:Key="WbStatusWarningTextColor">#FCD34D</Color>
+
+      <Color x:Key="WbStatusErrorColor">#EF4444</Color>
+      <Color x:Key="WbStatusErrorTintColor">#33161B</Color>
+      <Color x:Key="WbStatusErrorTextColor">#FCA5A5</Color>
+
+      <Color x:Key="WbStatusInfoColor">#38BDF8</Color>
+      <Color x:Key="WbStatusInfoTintColor">#132B3A</Color>
+      <Color x:Key="WbStatusInfoTextColor">#7DD3FC</Color>
+
+      <!-- Palette Brushes -->
+      <SolidColorBrush x:Key="WbBgBase" Color="{StaticResource WbBgBaseColor}" />
+      <SolidColorBrush x:Key="WbBgSurface" Color="{StaticResource WbBgSurfaceColor}" />
+      <SolidColorBrush x:Key="WbBgHeader" Color="{StaticResource WbBgHeaderColor}" />
+      <SolidColorBrush x:Key="WbBgWell" Color="{StaticResource WbBgWellColor}" />
+      <SolidColorBrush x:Key="WbBgElevated" Color="{StaticResource WbBgElevatedColor}" />
+      <SolidColorBrush x:Key="WbBgHover" Color="{StaticResource WbBgHoverColor}" />
+      <SolidColorBrush x:Key="WbBgSelected" Color="{StaticResource WbBgSelectedColor}" />
+
+      <SolidColorBrush x:Key="WbBorderHairline" Color="{StaticResource WbBorderHairlineColor}" />
+      <SolidColorBrush x:Key="WbBorderStrong" Color="{StaticResource WbBorderStrongColor}" />
+
+      <SolidColorBrush x:Key="WbTextPrimary" Color="{StaticResource WbTextPrimaryColor}" />
+      <SolidColorBrush x:Key="WbTextSecondary" Color="{StaticResource WbTextSecondaryColor}" />
+      <SolidColorBrush x:Key="WbTextMuted" Color="{StaticResource WbTextMutedColor}" />
+
+      <SolidColorBrush x:Key="WbAccentPrimary" Color="{StaticResource WbAccentPrimaryColor}" />
+      <SolidColorBrush x:Key="WbAccentPrimaryHover" Color="{StaticResource WbAccentPrimaryHoverColor}" />
+      <SolidColorBrush x:Key="WbAccentPrimaryPressed" Color="{StaticResource WbAccentPrimaryPressedColor}" />
+
+      <SolidColorBrush x:Key="WbStatusSuccess" Color="{StaticResource WbStatusSuccessColor}" />
+      <SolidColorBrush x:Key="WbStatusSuccessTint" Color="{StaticResource WbStatusSuccessTintColor}" />
+      <SolidColorBrush x:Key="WbStatusSuccessText" Color="{StaticResource WbStatusSuccessTextColor}" />
+
+      <SolidColorBrush x:Key="WbStatusWarning" Color="{StaticResource WbStatusWarningColor}" />
+      <SolidColorBrush x:Key="WbStatusWarningTint" Color="{StaticResource WbStatusWarningTintColor}" />
+      <SolidColorBrush x:Key="WbStatusWarningText" Color="{StaticResource WbStatusWarningTextColor}" />
+
+      <SolidColorBrush x:Key="WbStatusError" Color="{StaticResource WbStatusErrorColor}" />
+      <SolidColorBrush x:Key="WbStatusErrorTint" Color="{StaticResource WbStatusErrorTintColor}" />
+      <SolidColorBrush x:Key="WbStatusErrorText" Color="{StaticResource WbStatusErrorTextColor}" />
+
+      <SolidColorBrush x:Key="WbStatusInfo" Color="{StaticResource WbStatusInfoColor}" />
+      <SolidColorBrush x:Key="WbStatusInfoTint" Color="{StaticResource WbStatusInfoTintColor}" />
+      <SolidColorBrush x:Key="WbStatusInfoText" Color="{StaticResource WbStatusInfoTextColor}" />
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <!-- Pane Chrome -->
+  <Style Selector="Border.wb-pane">
+    <Setter Property="Background" Value="{DynamicResource WbBgSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderHairline}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="2" />
+  </Style>
+
+  <Style Selector="Border.wb-pane-header">
+    <Setter Property="Background" Value="{DynamicResource WbBgHeader}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderHairline}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="MinHeight" Value="28" />
+  </Style>
+
+  <Style Selector="TextBlock.wb-pane-title">
+    <Setter Property="FontFamily" Value="{DynamicResource WbFontUi}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LetterSpacing" Value="0.3" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextSecondary}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- Compact Secondary Button -->
+  <Style Selector="Button.wb-btn">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="FontFamily" Value="{DynamicResource WbFontUi}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{DynamicResource WbBgElevated}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderStrong}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.wb-btn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderStrong}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-btn:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgSelected}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-btn:focus /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-btn:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderHairline}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextMuted}" />
+    <Setter Property="Opacity" Value="0.6" />
+  </Style>
+
+  <!-- Primary Accent CTA Button -->
+  <Style Selector="Button.wb-btn-primary">
+    <Setter Property="Background" Value="{DynamicResource WbAccentPrimary}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="Button.wb-btn-primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbAccentPrimaryHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimaryHover}" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.wb-btn-primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbAccentPrimaryPressed}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimaryPressed}" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.wb-btn-primary:focus /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="#93C5FD" />
+  </Style>
+
+  <Style Selector="Button.wb-btn-primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgElevated}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderHairline}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextMuted}" />
+    <Setter Property="Opacity" Value="0.6" />
+  </Style>
+
+  <!-- Compact Icon / Stepper Button -->
+  <Style Selector="Button.wb-btn-icon">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="MinWidth" Value="24" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="FontFamily" Value="{DynamicResource WbFontUi}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{DynamicResource WbBgElevated}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderStrong}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.wb-btn-icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderStrong}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-btn-icon:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgSelected}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-btn-icon:focus /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-btn-icon:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderHairline}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextMuted}" />
+    <Setter Property="Opacity" Value="0.6" />
+  </Style>
+
+  <!-- Compact Text Input -->
+  <Style Selector="TextBox.wb-input">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="6,3" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{DynamicResource WbBgWell}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderStrong}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+    <Setter Property="CaretBrush" Value="{DynamicResource WbTextPrimary}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource WbAccentPrimary}" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="TextBox.wb-input:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource WbBgWell}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbTextMuted}" />
+  </Style>
+
+  <Style Selector="TextBox.wb-input:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource WbBgWell}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <Style Selector="TextBox.wb-input:disabled /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource WbBgSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderHairline}" />
+    <Setter Property="Opacity" Value="0.6" />
+  </Style>
+
+  <!-- Compact ComboBox -->
+  <Style Selector="ComboBox.wb-combo">
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="FontFamily" Value="{DynamicResource WbFontUi}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="{DynamicResource WbBgElevated}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderStrong}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="ComboBox.wb-combo:pointerover /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource WbBgHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderStrong}" />
+  </Style>
+
+  <Style Selector="ComboBox.wb-combo:focus /template/ Border#Background">
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+  </Style>
+
+  <Style Selector="ComboBox.wb-combo:disabled /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource WbBgSurface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderHairline}" />
+    <Setter Property="Opacity" Value="0.6" />
+  </Style>
+
+  <!-- Dense Job Stream Row -->
+  <Style Selector="ListBoxItem.wb-job-row">
+    <Setter Property="Padding" Value="7,4" />
+    <Setter Property="Margin" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderHairline}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="CornerRadius" Value="0" />
+  </Style>
+
+  <Style Selector="ListBoxItem.wb-job-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgHover}" />
+  </Style>
+
+  <Style Selector="ListBoxItem.wb-job-row:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgSelected}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+    <Setter Property="BorderThickness" Value="2,0,0,1" />
+  </Style>
+
+  <Style Selector="ListBoxItem.wb-job-row:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgSelected}" />
+  </Style>
+
+  <Style Selector="ListBoxItem.wb-job-row:focus /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+  </Style>
+
+  <!-- Segmented Pill RadioButton (Hides Radio Circle) -->
+  <Style Selector="RadioButton.wb-seg-tab">
+    <Setter Property="MinHeight" Value="22" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="FontFamily" Value="{DynamicResource WbFontUi}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextSecondary}" />
+    <Setter Property="Background" Value="{DynamicResource WbBgElevated}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderStrong}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Name="PART_PillBorder"
+                Background="{TemplateBinding Background}"
+                BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}"
+                CornerRadius="{TemplateBinding CornerRadius}"
+                Padding="{TemplateBinding Padding}">
+          <ContentPresenter Name="PART_ContentPresenter"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style Selector="RadioButton.wb-seg-tab:pointerover">
+    <Setter Property="Background" Value="{DynamicResource WbBgHover}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+  </Style>
+
+  <Style Selector="RadioButton.wb-seg-tab:checked">
+    <Setter Property="Background" Value="{DynamicResource WbAccentPrimary}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <Style Selector="RadioButton.wb-seg-tab:checked:pointerover">
+    <Setter Property="Background" Value="{DynamicResource WbAccentPrimaryHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimaryHover}" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+
+  <Style Selector="RadioButton.wb-seg-tab:focus">
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+  </Style>
+
+  <Style Selector="RadioButton.wb-seg-tab:disabled">
+    <Setter Property="Opacity" Value="0.55" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextMuted}" />
+  </Style>
+
+  <!-- Compact Window Caption Buttons -->
+  <Style Selector="Button.wb-window-btn">
+    <Setter Property="Width" Value="28" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="MinWidth" Value="28" />
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextSecondary}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgHover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbBorderStrong}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbBgSelected}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn:focus /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Opacity" Value="0.45" />
+    <Setter Property="Foreground" Value="{DynamicResource WbTextMuted}" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn Path">
+    <Setter Property="Stroke" Value="{DynamicResource WbTextSecondary}" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn:pointerover Path">
+    <Setter Property="Stroke" Value="{DynamicResource WbTextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn:pressed Path">
+    <Setter Property="Stroke" Value="{DynamicResource WbTextPrimary}" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn:disabled Path">
+    <Setter Property="Stroke" Value="{DynamicResource WbTextMuted}" />
+    <Setter Property="Opacity" Value="0.45" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn-close:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource WbStatusError}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WbStatusError}" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn-close:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#DC2626" />
+    <Setter Property="BorderBrush" Value="#DC2626" />
+    <Setter Property="Foreground" Value="#FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn-close:pointerover Path">
+    <Setter Property="Stroke" Value="#FFFFFF" />
+  </Style>
+
+  <Style Selector="Button.wb-window-btn-close:pressed Path">
+    <Setter Property="Stroke" Value="#FFFFFF" />
+  </Style>
+</Styles>

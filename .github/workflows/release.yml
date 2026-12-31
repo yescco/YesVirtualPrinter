@@ -1,0 +1,178 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 1.0.0 or 1.0.0-rc.1, optional leading v)'
+        required: true
+        type: string
+        default: '1.0.0'
+      publish_release:
+        description: 'Create or update a GitHub Release (unchecked = upload workflow artifact only)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -notmatch '^v(?<ver>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$') {
+              throw "Invalid release tag '$tag'. Expected SemVer format such as 'v1.0.0' or 'v1.0.0-rc.1'."
+            }
+            $version = $Matches['ver']
+            $publishRelease = 'true'
+          }
+          else {
+            $version = $env:INPUT_VERSION.Trim() -replace '^[vV]', ''
+            if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
+              throw "Invalid input version '$($env:INPUT_VERSION)'. Expected SemVer format such as '1.0.0' or '1.0.0-rc.1'."
+            }
+            $tag = "v$version"
+            $publishRelease = if ($env:INPUT_PUBLISH_RELEASE -eq 'true') { 'true' } else { 'false' }
+          }
+
+          $isPrerelease = if ($version.Contains('-')) { 'true' } else { 'false' }
+          $msiName = "YesVirtualPrinter-$version-win-x64.msi"
+
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "is_prerelease=$isPrerelease" >> $env:GITHUB_OUTPUT
+          "publish_release=$publishRelease" >> $env:GITHUB_OUTPUT
+          "msi_name=$msiName" >> $env:GITHUB_OUTPUT
+
+          Write-Host "Resolved release metadata: tag=$tag version=$version is_prerelease=$isPrerelease publish_release=$publishRelease msi_name=$msiName"
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props', '**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Install WiX Toolset 6.0.2
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          dotnet tool update --global wix --version 6.0.2
+          if ($LASTEXITCODE -ne 0) { throw "Failed to install wix tool." }
+          $toolsDir = Join-Path $env:USERPROFILE ".dotnet\tools"
+          Add-Content -Path $env:GITHUB_PATH -Value $toolsDir
+          $env:PATH = "$toolsDir;$env:PATH"
+          wix --version
+          wix extension add -g WixToolset.UI.wixext/6.0.2
+          if ($LASTEXITCODE -ne 0) { throw "Failed to add WixToolset.UI.wixext." }
+          wix extension list -g
+
+      - name: Build Windows x64 MSI
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+          MSI_NAME: ${{ steps.meta.outputs.msi_name }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          .\scripts\build-msi.ps1 -Version $env:RELEASE_VERSION -Configuration Release
+          $msiPath = Join-Path ".artifacts" $env:MSI_NAME
+          if (-not (Test-Path $msiPath -PathType Leaf)) {
+            throw "Expected MSI artifact not found: $msiPath"
+          }
+
+      - name: Generate SHA256SUMS.txt
+        env:
+          MSI_NAME: ${{ steps.meta.outputs.msi_name }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          $msiPath = Join-Path ".artifacts" $env:MSI_NAME
+          $hash = (Get-FileHash -Path $msiPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sumsPath = Join-Path (Resolve-Path ".artifacts").Path "SHA256SUMS.txt"
+          [System.IO.File]::WriteAllText($sumsPath, "$hash  $($env:MSI_NAME)`n", [System.Text.UTF8Encoding]::new($false))
+          Get-Content -Path $sumsPath
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YesVirtualPrinter-${{ steps.meta.outputs.version }}-win-x64
+          path: |
+            .artifacts/${{ steps.meta.outputs.msi_name }}
+            .artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          MSI_PATH: .artifacts/${{ steps.meta.outputs.msi_name }}
+          SUMS_PATH: .artifacts/SHA256SUMS.txt
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          gh release view $env:RELEASE_TAG *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+
+          if ($releaseExists) {
+            gh release upload $env:RELEASE_TAG $env:MSI_PATH $env:SUMS_PATH --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload release assets for $env:RELEASE_TAG." }
+            $preArg = if ($env:IS_PRERELEASE -eq 'true') { '--prerelease' } else { '--prerelease=false' }
+            gh release edit $env:RELEASE_TAG $preArg
+            if ($LASTEXITCODE -ne 0) { throw "Failed to update prerelease flag for $env:RELEASE_TAG." }
+          }
+          else {
+            $ghArgs = @(
+              'release', 'create', $env:RELEASE_TAG,
+              $env:MSI_PATH, $env:SUMS_PATH,
+              '--title', "Yes Virtual Printer $($env:RELEASE_TAG)",
+              '--generate-notes'
+            )
+            if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+              $ghArgs += @('--target', $env:TARGET_SHA)
+            }
+            if ($env:IS_PRERELEASE -eq 'true') {
+              $ghArgs += '--prerelease'
+            }
+            & gh @ghArgs
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create GitHub Release $env:RELEASE_TAG." }
+          }

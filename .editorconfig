@@ -1,0 +1,26 @@
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+[*.{csproj,props,targets,slnx,axaml,xml,json}]
+indent_size = 2
+
+[*.cs]
+# Anti-fake-green & async safety rules
+dotnet_diagnostic.xUnit1004.severity = error
+dotnet_diagnostic.xUnit1016.severity = error
+dotnet_diagnostic.S2699.severity = error
+dotnet_diagnostic.MA0042.severity = error
+dotnet_diagnostic.MA0045.severity = error
+
+# Enforce XML documentation on public APIs (elevated to error by TreatWarningsAsErrors)
+dotnet_diagnostic.CS1591.severity = warning
+
+[**/*Tests.cs]
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CS1591.severity = none

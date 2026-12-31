@@ -1,0 +1,97 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:YesVirtualPrinter.UI.ViewModels"
+             x:Class="YesVirtualPrinter.UI.Controls.RawPayloadInspectorView"
+             x:DataType="vm:RawPayloadViewModel">
+  <Border Classes="wb-pane">
+    <Grid RowDefinitions="Auto,*,Auto">
+      <!-- Pane Header with Segmented Hex/Text Mode Switch & Encoding Selector -->
+      <Border x:Name="InspectorHeaderBar"
+              Grid.Row="0"
+              Classes="wb-pane-header">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+          <TextBlock Grid.Column="0"
+                     Classes="wb-pane-title"
+                     Text="原始数据" />
+
+          <StackPanel Grid.Column="2"
+                      Orientation="Horizontal"
+                      Spacing="4"
+                      VerticalAlignment="Center">
+            <RadioButton x:Name="HexModeRadio"
+                         Classes="wb-seg-tab"
+                         Content="十六进制"
+                         IsChecked="{Binding IsHexMode, Mode=TwoWay}" />
+            <RadioButton x:Name="TextModeRadio"
+                         Classes="wb-seg-tab"
+                         Content="文本"
+                         IsChecked="{Binding IsTextMode, Mode=TwoWay}" />
+            <ComboBox x:Name="EncodingComboBox"
+                      Classes="wb-combo"
+                      Width="98"
+                      ItemsSource="{Binding AvailableEncodings}"
+                      SelectedItem="{Binding SelectedEncodingName, Mode=TwoWay}"
+                      IsEnabled="{Binding IsTextMode}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Full-Bleed Monospace Hex/Text Payload Surface -->
+      <TextBox x:Name="PayloadContentTextBox"
+               Grid.Row="1"
+               Margin="0"
+               Padding="6,4"
+               BorderThickness="0"
+               CornerRadius="0"
+               Background="{DynamicResource WbBgWell}"
+               Foreground="{DynamicResource WbTextPrimary}"
+               CaretBrush="{DynamicResource WbTextPrimary}"
+               SelectionBrush="{DynamicResource WbAccentPrimary}"
+               FontFamily="{DynamicResource WbFontMono}"
+               FontSize="11.5"
+               IsReadOnly="True"
+               AcceptsReturn="True"
+               TextWrapping="NoWrap"
+               ScrollViewer.HorizontalScrollBarVisibility="Auto"
+               ScrollViewer.VerticalScrollBarVisibility="Auto"
+               Text="{Binding FormattedContent}">
+        <TextBox.Styles>
+          <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource WbBgWell}" />
+            <Setter Property="BorderThickness" Value="0" />
+          </Style>
+          <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource WbBgWell}" />
+            <Setter Property="BorderThickness" Value="0" />
+          </Style>
+        </TextBox.Styles>
+      </TextBox>
+
+      <!-- Compact Action Footer -->
+      <Border x:Name="InspectorActionFooter"
+              Grid.Row="2"
+              Background="{DynamicResource WbBgHeader}"
+              BorderBrush="{DynamicResource WbBorderHairline}"
+              BorderThickness="0,1,0,0"
+              Padding="6,4">
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Button x:Name="ReplayButton"
+                  Classes="wb-btn"
+                  Content="重放"
+                  Command="{Binding ReplayCommand}"
+                  IsEnabled="{Binding HasPayload}" />
+          <Button x:Name="ExportPngButton"
+                  Classes="wb-btn"
+                  Content="导出 PNG"
+                  Command="{Binding ExportPngCommand}"
+                  IsEnabled="{Binding HasPayload}" />
+          <Button x:Name="ExportPrnButton"
+                  Classes="wb-btn"
+                  Content="导出 PRN"
+                  Command="{Binding ExportPrnCommand}"
+                  IsEnabled="{Binding HasPayload}" />
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Border>
+</UserControl>

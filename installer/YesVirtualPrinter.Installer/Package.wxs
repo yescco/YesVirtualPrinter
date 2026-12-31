@@ -1,0 +1,95 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="Yes Virtual Printer"
+           Manufacturer="Yes Virtual Printer"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="B7E9C4D2-3A1F-4C8B-9E2A-6F8D1C4B7A90"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+                  AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.SourceDir)\..\..\src\YesVirtualPrinter.UI\Assets\app-icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.SourceDir)\License.rtf" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="Yes Virtual Printer" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="Yes Virtual Printer" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <Component Id="MainExecutableComponent" Directory="INSTALLFOLDER" Guid="2D5A9F1C-8B4E-4F2A-9D17-5E3C7A9B0F12">
+      <File Id="YesVirtualPrinterAppExe"
+            Source="$(var.PublishDir)\YesVirtualPrinter.App.exe"
+            KeyPath="yes" />
+    </Component>
+
+    <Component Id="ShortcutsComponent" Directory="INSTALLFOLDER" Guid="6A1F3E8D-7C2B-4A9E-8F45-1D9C6B3E2A70">
+      <RegistryValue Root="HKLM"
+                     Key="Software\YesVirtualPrinter"
+                     Name="Installed"
+                     Type="integer"
+                     Value="1"
+                     KeyPath="yes" />
+      <Shortcut Id="StartMenuShortcut"
+                Directory="ApplicationProgramsFolder"
+                Name="Yes Virtual Printer"
+                Description="Yes Virtual Printer Desktop Workbench"
+                Target="[#YesVirtualPrinterAppExe]"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon.ico" />
+      <Shortcut Id="DesktopShortcut"
+                Directory="DesktopFolder"
+                Name="Yes Virtual Printer"
+                Description="Yes Virtual Printer Desktop Workbench"
+                Target="[#YesVirtualPrinterAppExe]"
+                WorkingDirectory="INSTALLFOLDER"
+                Icon="AppIcon.ico" />
+      <RemoveFolder Id="RemoveApplicationProgramsFolder"
+                    Directory="ApplicationProgramsFolder"
+                    On="uninstall" />
+    </Component>
+
+    <Property Id="YVP_USER_DATA_DIR" Secure="yes" />
+
+    <SetProperty Id="YVP_USER_DATA_DIR"
+                 Value="[LocalAppDataFolder]YesVirtualPrinter"
+                 After="CostFinalize"
+                 Sequence="both"
+                 Condition="NOT YVP_USER_DATA_DIR" />
+
+    <CustomAction Id="CleanupOnUninstall"
+                  FileRef="YesVirtualPrinterAppExe"
+                  ExeCommand="--admin-task cleanup-uninstall --data-dir &quot;[YVP_USER_DATA_DIR]&quot;"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CleanupOnUninstall"
+              Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <Feature Id="MainFeature" Title="Yes Virtual Printer" Level="1">
+      <ComponentRef Id="MainExecutableComponent" />
+      <ComponentRef Id="ShortcutsComponent" />
+      <Files Directory="INSTALLFOLDER" Include="$(var.PublishDir)\**">
+        <Exclude Files="$(var.PublishDir)\YesVirtualPrinter.App.exe" />
+      </Files>
+    </Feature>
+
+  </Package>
+</Wix>

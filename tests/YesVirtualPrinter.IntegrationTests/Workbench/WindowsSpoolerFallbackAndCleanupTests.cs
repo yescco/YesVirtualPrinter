@@ -1,0 +1,577 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
+using Shouldly;
+using Xunit;
+using YesVirtualPrinter.Core.Abstractions;
+using YesVirtualPrinter.Core.Models;
+using YesVirtualPrinter.Infrastructure.Storage;
+using YesVirtualPrinter.Infrastructure.Windows;
+using YesVirtualPrinter.TestSupport.Harness;
+using YesVirtualPrinter.TestSupport.TestData;
+
+namespace YesVirtualPrinter.IntegrationTests.Workbench;
+
+public sealed class WindowsSpoolerFallbackAndCleanupTests
+{
+    [Theory]
+    [InlineData("Yes Virtual Printer", 9100, "YVP_127.0.0.1_9100")]
+    [InlineData("Custom Virtual Printer", 19100, "YVP_127.0.0.1_19100")]
+    public async Task WindowsSpoolerAdminService_RegisterScript_OmitsInvalidSnmpParameterForRawTcpPort(
+        string printerName,
+        int port,
+        string expectedPortName)
+    {
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        var processRunner = new ScriptedProcessRunner(CreateResult(exitCode: 0));
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>());
+
+        AdminTaskResult result = await service.RegisterAsync(printerName, port, ct);
+
+        result.Success.ShouldBeTrue();
+        result.RegistrationState.ShouldBe(PrinterRegistrationState.Registered);
+        processRunner.Requests.Count.ShouldBe(1);
+
+        ProcessRunRequest request = processRunner.Requests[0];
+        request.FileName.ShouldBe("powershell.exe", StringCompareShould.IgnoreCase);
+
+        int commandFlagIndex = request.Arguments.ToList().FindIndex(static a => string.Equals(a, "-Command", StringComparison.OrdinalIgnoreCase));
+        commandFlagIndex.ShouldBeGreaterThanOrEqualTo(0);
+        (commandFlagIndex + 1).ShouldBeLessThan(request.Arguments.Count);
+
+        string script = request.Arguments[commandFlagIndex + 1];
+        script.ShouldNotBeBlank();
+        script.ShouldContain($"Add-PrinterPort -Name '{expectedPortName}' -PrinterHostAddress '127.0.0.1' -PortNumber {port} }}");
+        script.ShouldNotContain("-SNMP", Case.Insensitive);
+        script.ShouldContain("Get-PrinterDriver -Name 'MS Publisher Imagesetter'");
+        script.ShouldContain("Add-PrinterDriver -Name 'MS Publisher Imagesetter'");
+        script.ShouldContain($"Add-Printer -Name '{printerName}' -DriverName 'MS Publisher Imagesetter' -PortName '{expectedPortName}'");
+        script.ShouldContain($"Set-Printer -Name '{printerName}' -DriverName 'MS Publisher Imagesetter' -PortName '{expectedPortName}'");
+        logGuard.AssertClean();
+    }
+
+    [Theory]
+    [InlineData("MS Publisher Imagesetter", "YVP_127.0.0.1_9100", "YVP_127.0.0.1_9100", true)]
+    [InlineData("ms publisher imagesetter", "yvp_127.0.0.1_9100", "YVP_127.0.0.1_9100", true)]
+    [InlineData("MS Publisher Color Printer", "YVP_127.0.0.1_9100", "YVP_127.0.0.1_9100", false)]
+    [InlineData("MS Publisher Imagesetter", "YVP_127.0.0.1_19100", "YVP_127.0.0.1_9100", false)]
+    [InlineData(null, "YVP_127.0.0.1_9100", "YVP_127.0.0.1_9100", false)]
+    [InlineData("MS Publisher Imagesetter", null, "YVP_127.0.0.1_9100", false)]
+    public void WindowsSpoolerAdminService_IsExpectedPrinterRegistration_MatchesOnlyImagesetterAndExpectedPort(
+        string? registeredDriverName,
+        string? registeredPortName,
+        string expectedPortName,
+        bool expectedResult)
+    {
+        bool actual = WindowsSpoolerAdminService.IsExpectedPrinterRegistration(
+            registeredDriverName,
+            registeredPortName,
+            expectedPortName);
+
+        actual.ShouldBe(expectedResult);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(0, false)]
+    [InlineData(0x1, false)]
+    [InlineData(0x2, false)]
+    [InlineData(0x4, true)]
+    [InlineData(0x6, true)]
+    [InlineData(unchecked((int)0x80000004), true)]
+    public void WindowsSpoolerAdminService_IsPrinterPendingDeletion_DetectsPendingDeletionBitmask(
+        int? registryStatus,
+        bool expectedPendingDeletion)
+    {
+        bool actual = WindowsSpoolerAdminService.IsPrinterPendingDeletion(registryStatus);
+
+        actual.ShouldBe(expectedPendingDeletion);
+    }
+
+    [Theory]
+    [InlineData("Yes Virtual Printer", 9100, "Yes Virtual Printer", "YVP_127.0.0.1_9100")]
+    [InlineData("Custom Virtual Printer", 19100, "Custom Virtual Printer", "YVP_127.0.0.1_19100")]
+    [InlineData("Bob's Virtual Printer", 9100, "Bob''s Virtual Printer", "YVP_127.0.0.1_9100")]
+    public async Task WindowsSpoolerAdminService_UnregisterScript_PurgesJobsChecksSharedPortRetriesAndEscapesNames(
+        string printerName,
+        int port,
+        string expectedEscapedPrinter,
+        string expectedPortName)
+    {
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        var processRunner = new ScriptedProcessRunner(CreateResult(exitCode: 0, stdOut: "YVP_PORT_STATUS=REMOVED\r\n"));
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>());
+
+        AdminTaskResult result = await service.UnregisterAsync(printerName, port, ct);
+
+        result.Success.ShouldBeTrue();
+        result.ErrorCode.ShouldBeNull();
+        result.RegistrationState.ShouldBe(PrinterRegistrationState.NotRegistered);
+        processRunner.Requests.Count.ShouldBe(1);
+
+        ProcessRunRequest request = processRunner.Requests[0];
+        request.FileName.ShouldBe("powershell.exe", StringCompareShould.IgnoreCase);
+
+        int commandFlagIndex = request.Arguments.ToList().FindIndex(static a => string.Equals(a, "-Command", StringComparison.OrdinalIgnoreCase));
+        commandFlagIndex.ShouldBeGreaterThanOrEqualTo(0);
+        (commandFlagIndex + 1).ShouldBeLessThan(request.Arguments.Count);
+
+        string script = request.Arguments[commandFlagIndex + 1];
+        script.ShouldContain($"$printerName = '{expectedEscapedPrinter}'");
+        script.ShouldContain($"$portName = '{expectedPortName}'");
+        script.ShouldContain("Get-PrintJob");
+        script.ShouldContain("Remove-PrintJob");
+        script.ShouldContain("Remove-Printer");
+        script.ShouldContain("$otherPrinters");
+        script.ShouldContain("Remove-PrinterPort");
+        script.ShouldContain("PermissionDenied");
+        script.ShouldContain("YVP_PORT_STATUS=REMOVED");
+        script.ShouldContain("YVP_PORT_STATUS=SHARED");
+        script.ShouldContain("YVP_PORT_STATUS=LOCKED");
+        logGuard.AssertClean();
+    }
+
+    [Theory]
+    [InlineData("YVP_PORT_STATUS=REMOVED\r\n")]
+    [InlineData("")]
+    public async Task WindowsSpoolerAdminService_Unregister_WhenPortRemovedOrEmptyStdout_ReturnsNotRegisteredWithRemovedMessage(
+        string stdOut)
+    {
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        var processRunner = new ScriptedProcessRunner(CreateResult(exitCode: 0, stdOut: stdOut));
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>());
+
+        AdminTaskResult result = await service.UnregisterAsync("Yes Virtual Printer", 9100, ct);
+
+        result.Success.ShouldBeTrue();
+        result.ErrorCode.ShouldBeNull();
+        result.RegistrationState.ShouldBe(PrinterRegistrationState.NotRegistered);
+        result.Message.ShouldContain("已注销打印机“Yes Virtual Printer”并移除端口“YVP_127.0.0.1_9100”");
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task WindowsSpoolerAdminService_Unregister_WhenPortSharedByOtherPrinter_ReturnsNotRegisteredAndPreservesPort()
+    {
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        var processRunner = new ScriptedProcessRunner(CreateResult(exitCode: 0, stdOut: "YVP_PORT_STATUS=SHARED\r\n"));
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>());
+
+        AdminTaskResult result = await service.UnregisterAsync("Yes Virtual Printer", 9100, ct);
+
+        result.Success.ShouldBeTrue();
+        result.ErrorCode.ShouldBeNull();
+        result.RegistrationState.ShouldBe(PrinterRegistrationState.NotRegistered);
+        result.Message.ShouldContain("仍被其他打印机使用，已保留");
+        logGuard.Collector.GetSnapshot().ShouldContain(static r =>
+            r.Level == LogLevel.Information && r.Message.Contains("YVP_127.0.0.1_9100", StringComparison.Ordinal));
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task WindowsSpoolerAdminService_Unregister_WhenPortRemainsLockedBySpooler_ReturnsNotRegisteredAndLogsWarning()
+    {
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        const string stdOut = "YVP_PORT_STATUS=LOCKED\r\nYVP_PORT_ERROR=Remove-PrinterPort: 一个或者多个打印机正在使用指定的端口\r\n";
+        var processRunner = new ScriptedProcessRunner(CreateResult(exitCode: 0, stdOut: stdOut));
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>());
+
+        AdminTaskResult result = await service.UnregisterAsync("Yes Virtual Printer", 9100, ct);
+
+        result.Success.ShouldBeTrue();
+        result.ErrorCode.ShouldBeNull();
+        result.RegistrationState.ShouldBe(PrinterRegistrationState.NotRegistered);
+        result.Message.ShouldContain("暂被打印后台处理程序占用");
+        logGuard.Collector.GetSnapshot().ShouldContain(static r =>
+            r.Level == LogLevel.Warning && r.Message.Contains("一个或者多个打印机正在使用指定的端口", StringComparison.Ordinal));
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task WindowsSpoolerAdminService_Unregister_WhenPowerShellFailsOrTimesOut_ReturnsUnregisterFailed()
+    {
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        var processRunner = new ScriptedProcessRunner(
+            CreateResult(exitCode: 1, stdErr: "Access is denied"),
+            new ProcessRunResult(-1, string.Empty, string.Empty, TimedOut: true, IsElevationCancelled: false, LaunchError: null));
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>());
+
+        AdminTaskResult failedResult = await service.UnregisterAsync("Yes Virtual Printer", 9100, ct);
+        failedResult.Success.ShouldBeFalse();
+        failedResult.ErrorCode.ShouldBe("UNREGISTER_FAILED");
+        failedResult.RegistrationState.ShouldBe(PrinterRegistrationState.Error);
+        failedResult.Message.ShouldContain("Access is denied");
+
+        AdminTaskResult timeoutResult = await service.UnregisterAsync("Yes Virtual Printer", 9100, ct);
+        timeoutResult.Success.ShouldBeFalse();
+        timeoutResult.ErrorCode.ShouldBe("UNREGISTER_FAILED");
+        timeoutResult.RegistrationState.ShouldBe(PrinterRegistrationState.Error);
+        timeoutResult.Message.ShouldContain("超时");
+
+        logGuard.Collector.GetSnapshot().Count(static r => r.Level == LogLevel.Warning).ShouldBe(2);
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task WindowsSpoolerAdminService_WhenPrimaryRegisterFailsAndDriverStoreInfExists_RunsPnputilRundll32AndRetriesPowerShell()
+    {
+        using var tempDir = new TempDirectoryScope("spooler-fallback-ok");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string driverStoreRoot = tempDir.GetPath("DriverStore");
+        string infPath = Path.Combine(driverStoreRoot, "prnge001.inf_amd64_test", "prnge001.inf");
+        Directory.CreateDirectory(Path.GetDirectoryName(infPath)!);
+        await File.WriteAllTextAsync(infPath, "; test inf", ct);
+
+        var processRunner = new ScriptedProcessRunner(
+            CreateResult(exitCode: 1, stdErr: "Add-PrinterDriver failed"),
+            CreateResult(exitCode: 0),
+            CreateResult(exitCode: 0),
+            CreateResult(exitCode: 0));
+
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>(),
+            driverStoreRoot);
+
+        AdminTaskResult result = await service.RegisterAsync("Yes Virtual Printer", 9100, ct);
+
+        result.Success.ShouldBeTrue();
+        result.RegistrationState.ShouldBe(PrinterRegistrationState.Registered);
+        processRunner.Requests.Count.ShouldBe(4);
+
+        processRunner.Requests[0].FileName.ShouldBe("powershell.exe", StringCompareShould.IgnoreCase);
+        processRunner.Requests[1].FileName.ShouldBe("pnputil.exe", StringCompareShould.IgnoreCase);
+        processRunner.Requests[1].Arguments.ShouldBe(["/add-driver", infPath]);
+
+        processRunner.Requests[2].FileName.ShouldBe("rundll32.exe", StringCompareShould.IgnoreCase);
+        processRunner.Requests[2].Arguments.ShouldBe(
+        [
+            "printui.dll,PrintUIEntry",
+            "/ia",
+            "/m",
+            "MS Publisher Imagesetter",
+            "/f",
+            infPath,
+            "/q",
+        ]);
+
+        processRunner.Requests[3].FileName.ShouldBe("powershell.exe", StringCompareShould.IgnoreCase);
+        logGuard.AssertClean();
+    }
+
+    [Theory]
+    [InlineData(259)]
+    [InlineData(5)]
+    public async Task WindowsSpoolerAdminService_WhenPnputilReturnsNonZeroWithoutTimeout_ContinuesToRundll32AndRetry(int pnputilExitCode)
+    {
+        using var tempDir = new TempDirectoryScope("spooler-fallback-pnp");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string driverStoreRoot = tempDir.GetPath("DriverStore");
+        string infPath = Path.Combine(driverStoreRoot, "prnge001.inf_amd64_test", "prnge001.inf");
+        Directory.CreateDirectory(Path.GetDirectoryName(infPath)!);
+        await File.WriteAllTextAsync(infPath, "; test inf", ct);
+
+        var processRunner = new ScriptedProcessRunner(
+            CreateResult(exitCode: 1, stdErr: "driver missing"),
+            CreateResult(exitCode: pnputilExitCode, stdErr: "pnputil notice"),
+            CreateResult(exitCode: 0),
+            CreateResult(exitCode: 0));
+
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>(),
+            driverStoreRoot);
+
+        AdminTaskResult result = await service.RegisterAsync("Yes Virtual Printer", 9100, ct);
+
+        result.Success.ShouldBeTrue();
+        result.RegistrationState.ShouldBe(PrinterRegistrationState.Registered);
+        processRunner.Requests.Count.ShouldBe(4);
+        processRunner.Requests[2].FileName.ShouldBe("rundll32.exe", StringCompareShould.IgnoreCase);
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task WindowsSpoolerAdminService_WhenPrimaryRegisterTimesOut_SkipsFallbackAndReturnsRegisterFailed()
+    {
+        using var tempDir = new TempDirectoryScope("spooler-fallback-timeout");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string driverStoreRoot = tempDir.GetPath("DriverStore");
+        string infPath = Path.Combine(driverStoreRoot, "prnge001.inf_amd64_test", "prnge001.inf");
+        Directory.CreateDirectory(Path.GetDirectoryName(infPath)!);
+        await File.WriteAllTextAsync(infPath, "; test inf", ct);
+
+        var processRunner = new ScriptedProcessRunner(
+            new ProcessRunResult(-1, string.Empty, string.Empty, TimedOut: true, IsElevationCancelled: false, LaunchError: null));
+
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>(),
+            driverStoreRoot);
+
+        AdminTaskResult result = await service.RegisterAsync("Yes Virtual Printer", 9100, ct);
+
+        result.Success.ShouldBeFalse();
+        result.ErrorCode.ShouldBe("REGISTER_FAILED");
+        result.RegistrationState.ShouldBe(PrinterRegistrationState.Error);
+        processRunner.Requests.Count.ShouldBe(1);
+        logGuard.AssertClean();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WindowsSpoolerAdminService_WhenDriverStoreRootMissingOrHasNoInf_SkipsFallbackAndReturnsRegisterFailed(bool createEmptyRootDirectory)
+    {
+        using var tempDir = new TempDirectoryScope("spooler-fallback-noinf");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string driverStoreRoot = tempDir.GetPath("DriverStore");
+        if (createEmptyRootDirectory)
+        {
+            Directory.CreateDirectory(driverStoreRoot);
+        }
+
+        var processRunner = new ScriptedProcessRunner(
+            CreateResult(exitCode: 1, stdErr: "Add-PrinterDriver failed"));
+
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>(),
+            driverStoreRoot);
+
+        AdminTaskResult result = await service.RegisterAsync("Yes Virtual Printer", 9100, ct);
+
+        result.Success.ShouldBeFalse();
+        result.ErrorCode.ShouldBe("REGISTER_FAILED");
+        result.RegistrationState.ShouldBe(PrinterRegistrationState.Error);
+        processRunner.Requests.Count.ShouldBe(1);
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task WindowsSpoolerAdminService_WhenRegisterFailsWithStdoutOnlyDiagnostic_PreservesStandardOutputInErrorMessage()
+    {
+        using var tempDir = new TempDirectoryScope("spooler-fallback-stdout");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string driverStoreRoot = tempDir.GetPath("DriverStore");
+        string infPath = Path.Combine(driverStoreRoot, "prnge001.inf_amd64_test", "prnge001.inf");
+        Directory.CreateDirectory(Path.GetDirectoryName(infPath)!);
+        await File.WriteAllTextAsync(infPath, "; test inf", ct);
+
+        var processRunner = new ScriptedProcessRunner(
+            CreateResult(exitCode: 1, stdErr: string.Empty, stdOut: "Primary stdout failure"),
+            CreateResult(exitCode: 0),
+            CreateResult(exitCode: 0),
+            CreateResult(exitCode: 1, stdErr: string.Empty, stdOut: "Retry stdout failure"));
+
+        var service = new WindowsSpoolerAdminService(
+            processRunner,
+            logGuard.CreateLogger<WindowsSpoolerAdminService>(),
+            driverStoreRoot);
+
+        AdminTaskResult result = await service.RegisterAsync("Yes Virtual Printer", 9100, ct);
+
+        result.Success.ShouldBeFalse();
+        result.ErrorCode.ShouldBe("REGISTER_FAILED");
+        result.RegistrationState.ShouldBe(PrinterRegistrationState.Error);
+        result.Message.ShouldContain("Retry stdout failure");
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task UninstallCleanupService_UnregistersCustomAndDefaultTargetsClearsSqlitePoolsAndDeletesDataDirectory()
+    {
+        using var tempDir = new TempDirectoryScope("uninstall-cleanup-custom");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string dataDir = tempDir.GetPath("YesVirtualPrinter");
+        var settingsStore = new JsonSettingsStore(dataDir);
+        await settingsStore.SaveAsync(new AppSettings { PrinterName = "Custom Virtual Printer", ListenPort = 19100 }, ct);
+
+        var repository = new SqliteJobRepository(
+            dataDir,
+            new FakeTimeProvider(TestTimeBaseline.DefaultUtcNow),
+            logGuard.CreateLogger<SqliteJobRepository>());
+        await repository.InitializeAsync(ct);
+        await repository.CreateQueuedJobAsync(
+            Guid.NewGuid(),
+            TestTimeBaseline.DefaultUtcNow,
+            DetectedProtocol.PlainText,
+            PrintPayloadSamples.CreatePlainTextSample(),
+            new RenderParameters(),
+            ct);
+        repository.Dispose();
+
+        // Simulate a pooled SQLite handle previously opened against jobs.db so cleanup must clear pools before deletion.
+        var pooledConnection = new SqliteConnection($"Data Source={Path.Combine(dataDir, "jobs.db")};Pooling=True");
+        await using (pooledConnection)
+        {
+            await pooledConnection.OpenAsync(ct);
+        }
+
+        var spoolerAdmin = new RecordingSpoolerAdminService();
+        var cleanupService = new UninstallCleanupService(
+            spoolerAdmin,
+            logGuard.CreateLogger<UninstallCleanupService>());
+
+        AdminTaskResult result = await cleanupService.ExecuteAsync(dataDir, ct);
+
+        result.Success.ShouldBeTrue();
+        Directory.Exists(dataDir).ShouldBeFalse();
+        spoolerAdmin.UnregisterCalls.Count.ShouldBe(2);
+        spoolerAdmin.UnregisterCalls.ShouldContain(("Custom Virtual Printer", 19100));
+        spoolerAdmin.UnregisterCalls.ShouldContain(("Yes Virtual Printer", 9100));
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task UninstallCleanupService_WhenSettingsMatchDefault_DeduplicatesUnregisterCalls()
+    {
+        using var tempDir = new TempDirectoryScope("uninstall-cleanup-dedup");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string dataDir = tempDir.GetPath("YesVirtualPrinter");
+        var settingsStore = new JsonSettingsStore(dataDir);
+        await settingsStore.SaveAsync(new AppSettings { PrinterName = "Yes Virtual Printer", ListenPort = 9100 }, ct);
+
+        var spoolerAdmin = new RecordingSpoolerAdminService();
+        var cleanupService = new UninstallCleanupService(
+            spoolerAdmin,
+            logGuard.CreateLogger<UninstallCleanupService>());
+
+        AdminTaskResult result = await cleanupService.ExecuteAsync(dataDir, ct);
+
+        result.Success.ShouldBeTrue();
+        Directory.Exists(dataDir).ShouldBeFalse();
+        spoolerAdmin.UnregisterCalls.ShouldBe([("Yes Virtual Printer", 9100)]);
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task UninstallCleanupService_WhenSettingsJsonIsCorrupt_LogsWarningUnregistersDefaultAndDeletesDataDirectory()
+    {
+        using var tempDir = new TempDirectoryScope("uninstall-cleanup-corrupt");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string dataDir = tempDir.GetPath("YesVirtualPrinter");
+        Directory.CreateDirectory(dataDir);
+        await File.WriteAllTextAsync(Path.Combine(dataDir, "settings.json"), "{ invalid-json", ct);
+
+        var spoolerAdmin = new RecordingSpoolerAdminService();
+        var cleanupService = new UninstallCleanupService(
+            spoolerAdmin,
+            logGuard.CreateLogger<UninstallCleanupService>());
+
+        AdminTaskResult result = await cleanupService.ExecuteAsync(dataDir, ct);
+
+        result.Success.ShouldBeTrue();
+        Directory.Exists(dataDir).ShouldBeFalse();
+        spoolerAdmin.UnregisterCalls.ShouldBe([("Yes Virtual Printer", 9100)]);
+        logGuard.Collector.GetSnapshot().ShouldContain(static r => r.Level == LogLevel.Warning);
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task UninstallCleanupService_WhenDataDirectoryIsBlankDriveRootOrLocalAppData_RefusesDeletion()
+    {
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string driveRoot = Path.GetPathRoot(Environment.CurrentDirectory)!;
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+        var spoolerAdmin = new RecordingSpoolerAdminService();
+        var cleanupService = new UninstallCleanupService(
+            spoolerAdmin,
+            logGuard.CreateLogger<UninstallCleanupService>());
+
+        AdminTaskResult blankResult = await cleanupService.ExecuteAsync("   ", ct);
+        AdminTaskResult rootResult = await cleanupService.ExecuteAsync(driveRoot, ct);
+        AdminTaskResult localAppDataResult = await cleanupService.ExecuteAsync(localAppData, ct);
+
+        blankResult.Success.ShouldBeTrue();
+        rootResult.Success.ShouldBeTrue();
+        localAppDataResult.Success.ShouldBeTrue();
+        Directory.Exists(driveRoot).ShouldBeTrue();
+        Directory.Exists(localAppData).ShouldBeTrue();
+        spoolerAdmin.UnregisterCalls.Count.ShouldBe(3);
+        spoolerAdmin.UnregisterCalls.ShouldAllBe(static call =>
+            call.PrinterName == "Yes Virtual Printer" && call.Port == 9100);
+        logGuard.AssertClean();
+    }
+
+    private static ProcessRunResult CreateResult(int exitCode, string stdErr = "", string stdOut = "")
+        => new(exitCode, stdOut, stdErr, TimedOut: false, IsElevationCancelled: false, LaunchError: null);
+
+    private sealed class ScriptedProcessRunner(params ProcessRunResult[] responses) : IProcessRunner
+    {
+        private readonly Queue<ProcessRunResult> _responses = new(responses);
+
+        public List<ProcessRunRequest> Requests { get; } = [];
+
+        public Task<ProcessRunResult> RunAsync(ProcessRunRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            if (_responses.Count == 0)
+            {
+                throw new InvalidOperationException($"Unexpected process invocation: {request.FileName}");
+            }
+
+            return Task.FromResult(_responses.Dequeue());
+        }
+    }
+
+    private sealed class RecordingSpoolerAdminService : IWindowsSpoolerAdminService
+    {
+        public List<(string PrinterName, int Port)> UnregisterCalls { get; } = [];
+
+        public Task<AdminTaskResult> GetStatusAsync(string printerName, int port, CancellationToken cancellationToken = default)
+            => Task.FromResult(new AdminTaskResult(true, null, "Not registered", PrinterRegistrationState.NotRegistered));
+
+        public Task<AdminTaskResult> RegisterAsync(string printerName, int port, CancellationToken cancellationToken = default)
+            => Task.FromResult(new AdminTaskResult(true, null, "Registered", PrinterRegistrationState.Registered));
+
+        public Task<AdminTaskResult> UnregisterAsync(string printerName, int port, CancellationToken cancellationToken = default)
+        {
+            UnregisterCalls.Add((printerName, port));
+            return Task.FromResult(new AdminTaskResult(true, null, "Unregistered", PrinterRegistrationState.NotRegistered));
+        }
+    }
+}

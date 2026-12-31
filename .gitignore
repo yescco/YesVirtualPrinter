@@ -1,0 +1,31 @@
+# Build outputs
+bin/
+obj/
+artifacts/
+.artifacts/
+*.msi
+*.wixpdb
+
+# IDE & user files
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# Test & coverage outputs
+TestResults/
+coverage/
+*.cobertura.xml
+*.trx
+*.coverage
+
+# Local temporary / diagnostic artifacts
+*.log
+*.tmp
+*.prn
+*.png
+!docs/**/*.png

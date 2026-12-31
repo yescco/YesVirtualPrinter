@@ -1,0 +1,279 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:YesVirtualPrinter.UI.Controls"
+        xmlns:vm="using:YesVirtualPrinter.UI.ViewModels"
+        x:Class="YesVirtualPrinter.UI.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="Yes 虚拟打印机"
+        Icon="avares://YesVirtualPrinter.UI/Assets/app-icon.ico"
+        WindowDecorations="BorderOnly"
+        ExtendClientAreaToDecorationsHint="True"
+        CanResize="True"
+        Width="1280"
+        Height="800"
+        MinWidth="1024"
+        MinHeight="640"
+        Background="{DynamicResource WbBgBase}"
+        Foreground="{DynamicResource WbTextPrimary}"
+        FontFamily="{DynamicResource WbFontUi}">
+  <Grid RowDefinitions="Auto,Auto,*,Auto">
+    <!-- Row 0: Top Command & Listener Strip -->
+    <Border Grid.Row="0"
+            Background="{DynamicResource WbBgHeader}"
+            BorderBrush="{DynamicResource WbBorderHairline}"
+            BorderThickness="0,0,0,1">
+      <controls:PrinterStatusBarView x:Name="PrinterStatusBarControl"
+                                     DataContext="{Binding PrinterStatus}" />
+    </Border>
+
+    <!-- Row 1: Non-Overlapping Collapsible Alert Banner -->
+    <Border x:Name="AlertBanner"
+            Grid.Row="1"
+            Background="{DynamicResource WbStatusWarningTint}"
+            BorderBrush="{DynamicResource WbStatusWarning}"
+            BorderThickness="0,0,0,1"
+            Padding="8,4"
+            IsVisible="{Binding HasAlert}">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+        <Border Grid.Column="0"
+                Background="{DynamicResource WbStatusWarning}"
+                CornerRadius="2"
+                Padding="5,1"
+                VerticalAlignment="Center">
+          <TextBlock Text="警告"
+                     FontSize="11"
+                     FontWeight="Bold"
+                     Foreground="#12151A" />
+        </Border>
+        <TextBlock x:Name="AlertBannerText"
+                   Grid.Column="1"
+                   Foreground="{DynamicResource WbStatusWarningText}"
+                   FontSize="12"
+                   TextWrapping="Wrap"
+                   VerticalAlignment="Center"
+                   Text="{Binding AlertMessage}" />
+        <Button x:Name="DismissAlertButton"
+                Grid.Column="2"
+                Classes="wb-btn"
+                Content="关闭"
+                VerticalAlignment="Center"
+                Command="{Binding DismissAlertCommand}" />
+      </Grid>
+    </Border>
+
+    <!-- Row 2: 3-Column Dock/Split Workbench Body -->
+    <Grid x:Name="WorkbenchBodyGrid"
+          Grid.Row="2"
+          Margin="4"
+          ColumnDefinitions="248,4,*,4,352">
+      <!-- Left Tool Pane: Dense Print Job Stream -->
+      <Border x:Name="JobQueuePane"
+              Grid.Column="0"
+              MinWidth="210"
+              MaxWidth="380"
+              Classes="wb-pane">
+        <Grid RowDefinitions="Auto,*">
+          <Border Grid.Row="0" Classes="wb-pane-header">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+              <TextBlock Grid.Column="0"
+                         Classes="wb-pane-title"
+                         Text="打印任务" />
+              <Border Grid.Column="1"
+                      Background="{DynamicResource WbBgElevated}"
+                      BorderBrush="{DynamicResource WbBorderHairline}"
+                      BorderThickness="1"
+                      CornerRadius="2"
+                      Padding="5,1"
+                      VerticalAlignment="Center">
+                <TextBlock FontFamily="{DynamicResource WbFontMono}"
+                           FontSize="10"
+                           Foreground="{DynamicResource WbTextSecondary}"
+                           Text="{Binding Jobs.Count, StringFormat={}{0} 个任务}" />
+              </Border>
+            </Grid>
+          </Border>
+
+          <ListBox x:Name="JobHistoryListBox"
+                   Grid.Row="1"
+                   ItemsSource="{Binding Jobs}"
+                   SelectedItem="{Binding SelectedJob, Mode=TwoWay}"
+                   Background="Transparent"
+                   BorderThickness="0"
+                   Padding="0">
+            <ListBox.Styles>
+              <Style Selector="ListBoxItem">
+                <Setter Property="Padding" Value="7,4" />
+                <Setter Property="Margin" Value="0" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="{DynamicResource WbBorderHairline}" />
+                <Setter Property="BorderThickness" Value="0,0,0,1" />
+                <Setter Property="CornerRadius" Value="0" />
+              </Style>
+              <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource WbBgHover}" />
+              </Style>
+              <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource WbBgSelected}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource WbAccentPrimary}" />
+                <Setter Property="BorderThickness" Value="2,0,0,1" />
+              </Style>
+              <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+                <Setter Property="Background" Value="{DynamicResource WbBgSelected}" />
+              </Style>
+            </ListBox.Styles>
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:PrintJobItemViewModel">
+                <StackPanel Spacing="2">
+                  <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
+                    <TextBlock Grid.Column="0"
+                               FontFamily="{DynamicResource WbFontMono}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource WbTextPrimary}"
+                               VerticalAlignment="Center"
+                               Text="{Binding SequenceNumber, StringFormat=#{0}}" />
+                    <Border Grid.Column="1"
+                            Background="{DynamicResource WbBgElevated}"
+                            BorderBrush="{DynamicResource WbBorderStrong}"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            Padding="4,1"
+                            VerticalAlignment="Center">
+                      <TextBlock FontSize="10"
+                                 FontWeight="SemiBold"
+                                 Foreground="{DynamicResource WbStatusInfoText}"
+                                 Text="{Binding ProtocolDisplay}" />
+                    </Border>
+                    <Border Grid.Column="3"
+                            Background="{DynamicResource WbBgHeader}"
+                            CornerRadius="2"
+                            Padding="4,1"
+                            VerticalAlignment="Center">
+                      <TextBlock FontSize="11"
+                                 Foreground="{DynamicResource WbTextSecondary}"
+                                 TextTrimming="CharacterEllipsis"
+                                 Text="{Binding StatusDisplay}" />
+                    </Border>
+                  </Grid>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <TextBlock Grid.Column="0"
+                               FontFamily="{DynamicResource WbFontMono}"
+                               FontSize="11"
+                               Foreground="{DynamicResource WbTextSecondary}"
+                               TextTrimming="CharacterEllipsis"
+                               Text="{Binding ReceivedAtLocalText}" />
+                    <TextBlock Grid.Column="1"
+                               FontFamily="{DynamicResource WbFontMono}"
+                               FontSize="11"
+                               Foreground="{DynamicResource WbTextMuted}"
+                               HorizontalAlignment="Right"
+                               Text="{Binding SizeDisplay}" />
+                  </Grid>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+
+      <GridSplitter x:Name="LeftPaneSplitter"
+                    Grid.Column="1"
+                    ResizeDirection="Columns"
+                    Background="Transparent" />
+
+      <!-- Center Primary Pane: Preview Canvas -->
+      <controls:PreviewCanvasView x:Name="PreviewCanvasControl"
+                                  Grid.Column="2"
+                                  MinWidth="340"
+                                  DataContext="{Binding PreviewCanvas}" />
+
+      <GridSplitter x:Name="RightPaneSplitter"
+                    Grid.Column="3"
+                    ResizeDirection="Columns"
+                    Background="Transparent" />
+
+      <!-- Right Stacked Inspector Split -->
+      <Grid x:Name="RightInspectorGrid"
+            Grid.Column="4"
+            MinWidth="300"
+            MaxWidth="500"
+            RowDefinitions="Auto,4,*">
+        <controls:ReRenderPanelView x:Name="ReRenderPanelControl"
+                                    Grid.Row="0"
+                                    MinHeight="120"
+                                    DataContext="{Binding ReRenderPanel}" />
+
+        <GridSplitter x:Name="InspectorVerticalSplitter"
+                      Grid.Row="1"
+                      ResizeDirection="Rows"
+                      Background="Transparent" />
+
+        <controls:RawPayloadInspectorView x:Name="RawPayloadControl"
+                                          Grid.Row="2"
+                                          MinHeight="160"
+                                          DataContext="{Binding RawPayload}" />
+      </Grid>
+    </Grid>
+
+    <!-- Row 3: Bottom Telemetry Footer -->
+    <Border x:Name="WorkbenchStatusFooter"
+            Grid.Row="3"
+            MinHeight="22"
+            Background="{DynamicResource WbBgHeader}"
+            BorderBrush="{DynamicResource WbBorderHairline}"
+            BorderThickness="0,1,0,0"
+            Padding="8,2">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*" ColumnSpacing="10">
+        <TextBlock Grid.Column="0"
+                   FontFamily="{DynamicResource WbFontMono}"
+                   FontSize="11"
+                   Foreground="{DynamicResource WbTextSecondary}"
+                   VerticalAlignment="Center"
+                   Text="{Binding PrinterStatus.ListenerAddressFooterText}" />
+        <TextBlock Grid.Column="1"
+                   FontFamily="{DynamicResource WbFontMono}"
+                   FontSize="11"
+                   Foreground="{DynamicResource WbTextSecondary}"
+                   VerticalAlignment="Center"
+                   Text="{Binding Jobs.Count, StringFormat=任务数：{0}}" />
+        <StackPanel Grid.Column="2"
+                    Orientation="Horizontal"
+                    Spacing="4"
+                    VerticalAlignment="Center"
+                    IsVisible="{Binding SelectedJob, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <TextBlock FontFamily="{DynamicResource WbFontMono}"
+                     FontSize="11"
+                     FontWeight="SemiBold"
+                     Foreground="{DynamicResource WbTextPrimary}"
+                     Text="{Binding SelectedJob.SequenceNumber, StringFormat=#{0}}" />
+          <TextBlock FontSize="11"
+                     Foreground="{DynamicResource WbTextMuted}"
+                     Text="·" />
+          <TextBlock FontSize="11"
+                     Foreground="{DynamicResource WbStatusInfoText}"
+                     Text="{Binding SelectedJob.ProtocolDisplay}" />
+          <TextBlock FontSize="11"
+                     Foreground="{DynamicResource WbTextMuted}"
+                     Text="·" />
+          <TextBlock FontSize="11"
+                     Foreground="{DynamicResource WbTextSecondary}"
+                     Text="{Binding SelectedJob.StatusDisplay}" />
+        </StackPanel>
+        <TextBlock Grid.Column="3"
+                   FontSize="11"
+                   Foreground="{DynamicResource WbTextMuted}"
+                   VerticalAlignment="Center"
+                   IsVisible="{Binding SelectedJob, Converter={x:Static ObjectConverters.IsNull}}"
+                   Text="未选择任务" />
+        <TextBlock Grid.Column="4"
+                   FontFamily="{DynamicResource WbFontMono}"
+                   FontSize="11"
+                   Foreground="{DynamicResource WbTextSecondary}"
+                   VerticalAlignment="Center"
+                   HorizontalAlignment="Right"
+                   TextTrimming="CharacterEllipsis"
+                   Text="{Binding PrinterStatus.GhostscriptStatusText}" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

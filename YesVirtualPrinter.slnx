@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/YesVirtualPrinter.Core/YesVirtualPrinter.Core.csproj" />
+    <Project Path="src/YesVirtualPrinter.Infrastructure/YesVirtualPrinter.Infrastructure.csproj" />
+    <Project Path="src/YesVirtualPrinter.UI/YesVirtualPrinter.UI.csproj" />
+    <Project Path="src/YesVirtualPrinter.App/YesVirtualPrinter.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/YesVirtualPrinter.TestSupport/YesVirtualPrinter.TestSupport.csproj" />
+    <Project Path="tests/YesVirtualPrinter.Core.UnitTests/YesVirtualPrinter.Core.UnitTests.csproj" />
+    <Project Path="tests/YesVirtualPrinter.UI.ComponentTests/YesVirtualPrinter.UI.ComponentTests.csproj" />
+    <Project Path="tests/YesVirtualPrinter.IntegrationTests/YesVirtualPrinter.IntegrationTests.csproj" />
+  </Folder>
+</Solution>

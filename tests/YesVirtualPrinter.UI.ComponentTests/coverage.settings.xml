@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <CodeCoverage>
+    <ModulePaths>
+      <Include>
+        <ModulePath>.*YesVirtualPrinter\.UI\.dll$</ModulePath>
+      </Include>
+    </ModulePaths>
+    <Functions>
+      <Exclude>
+        <Function>.*CompiledAvaloniaXaml.*</Function>
+        <Function>.*___________________________.*</Function>
+      </Exclude>
+    </Functions>
+    <Sources>
+      <Exclude>
+        <Source>.*\.g\.cs$</Source>
+      </Exclude>
+    </Sources>
+  </CodeCoverage>
+</Configuration>

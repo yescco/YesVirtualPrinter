@@ -1,0 +1,168 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:YesVirtualPrinter.UI.ViewModels"
+             x:Class="YesVirtualPrinter.UI.Controls.ReRenderPanelView"
+             x:DataType="vm:ReRenderPanelViewModel">
+  <Border Classes="wb-pane">
+    <Grid RowDefinitions="Auto,*">
+      <!-- Pane Header with Active Protocol Pill & Re-Render CTA -->
+      <Border x:Name="ReRenderHeaderBar"
+              Grid.Row="0"
+              Classes="wb-pane-header">
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
+          <TextBlock Grid.Column="0"
+                     Classes="wb-pane-title"
+                     Text="渲染参数" />
+          <Border Grid.Column="1"
+                  Background="{DynamicResource WbBgElevated}"
+                  BorderBrush="{DynamicResource WbBorderStrong}"
+                  BorderThickness="1"
+                  CornerRadius="2"
+                  Padding="5,1"
+                  VerticalAlignment="Center">
+            <TextBlock x:Name="ReRenderProtocolBadge"
+                       FontFamily="{DynamicResource WbFontMono}"
+                       FontSize="10"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource WbStatusInfoText}"
+                       Text="{Binding ProtocolDisplay}" />
+          </Border>
+          <Button x:Name="ReRenderButton"
+                  Grid.Column="3"
+                  Classes="wb-btn wb-btn-primary"
+                  Content="重新渲染"
+                  VerticalAlignment="Center"
+                  Command="{Binding ReRenderCommand}"
+                  IsEnabled="{Binding IsValid}" />
+        </Grid>
+      </Border>
+
+      <!-- Scrollable Dense 2-Column Parameter Form -->
+      <ScrollViewer Grid.Row="1"
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="4" Margin="8,6">
+          <!-- PostScript Options -->
+          <StackPanel x:Name="PostScriptOptionsPanel"
+                      IsVisible="{Binding IsPostScriptVisible}"
+                      Spacing="4">
+            <Grid ColumnDefinitions="116,*" ColumnSpacing="8">
+              <TextBlock Grid.Column="0"
+                         FontSize="12"
+                         Foreground="{DynamicResource WbTextSecondary}"
+                         VerticalAlignment="Center"
+                         Text="分辨率 (DPI)" />
+              <TextBox x:Name="DpiTextBox"
+                       Grid.Column="1"
+                       Classes="wb-input"
+                       FontFamily="{DynamicResource WbFontMono}"
+                       Text="{Binding DpiText, Mode=TwoWay}" />
+            </Grid>
+          </StackPanel>
+
+          <!-- ZPL Options -->
+          <StackPanel x:Name="ZplOptionsPanel"
+                      IsVisible="{Binding IsZplVisible}"
+                      Spacing="4">
+            <Grid ColumnDefinitions="116,*" ColumnSpacing="8">
+              <TextBlock Grid.Column="0"
+                         FontSize="12"
+                         Foreground="{DynamicResource WbTextSecondary}"
+                         VerticalAlignment="Center"
+                         Text="打印密度 (dpmm)" />
+              <ComboBox x:Name="ZplDpmmComboBox"
+                        Grid.Column="1"
+                        Classes="wb-combo"
+                        HorizontalAlignment="Stretch"
+                        ItemsSource="{Binding AvailableZplDpmm}"
+                        SelectedItem="{Binding SelectedZplDpmm, Mode=TwoWay}" />
+            </Grid>
+            <Grid ColumnDefinitions="116,*" ColumnSpacing="8">
+              <TextBlock Grid.Column="0"
+                         FontSize="12"
+                         Foreground="{DynamicResource WbTextSecondary}"
+                         VerticalAlignment="Center"
+                         Text="标签宽度 (英寸)" />
+              <TextBox x:Name="ZplWidthTextBox"
+                       Grid.Column="1"
+                       Classes="wb-input"
+                       FontFamily="{DynamicResource WbFontMono}"
+                       Text="{Binding ZplWidthInchesText, Mode=TwoWay}" />
+            </Grid>
+            <Grid ColumnDefinitions="116,*" ColumnSpacing="8">
+              <TextBlock Grid.Column="0"
+                         FontSize="12"
+                         Foreground="{DynamicResource WbTextSecondary}"
+                         VerticalAlignment="Center"
+                         Text="标签高度 (英寸)" />
+              <TextBox x:Name="ZplHeightTextBox"
+                       Grid.Column="1"
+                       Classes="wb-input"
+                       FontFamily="{DynamicResource WbFontMono}"
+                       Text="{Binding ZplHeightInchesText, Mode=TwoWay}" />
+            </Grid>
+          </StackPanel>
+
+          <!-- ESC/POS Options -->
+          <StackPanel x:Name="EscPosOptionsPanel"
+                      IsVisible="{Binding IsEscPosVisible}"
+                      Spacing="4">
+            <Grid ColumnDefinitions="116,*" ColumnSpacing="8">
+              <TextBlock Grid.Column="0"
+                         FontSize="12"
+                         Foreground="{DynamicResource WbTextSecondary}"
+                         VerticalAlignment="Center"
+                         Text="纸张宽度 (mm)" />
+              <ComboBox x:Name="EscPosPaperWidthComboBox"
+                        Grid.Column="1"
+                        Classes="wb-combo"
+                        HorizontalAlignment="Stretch"
+                        ItemsSource="{Binding AvailablePaperWidths}"
+                        SelectedItem="{Binding EscPosPaperWidthMm, Mode=TwoWay}" />
+            </Grid>
+          </StackPanel>
+
+          <!-- CPCL Options -->
+          <StackPanel x:Name="CpclOptionsPanel"
+                      IsVisible="{Binding IsCpclVisible}"
+                      Spacing="4">
+            <Grid ColumnDefinitions="116,*" ColumnSpacing="8">
+              <TextBlock Grid.Column="0"
+                         FontSize="12"
+                         Foreground="{DynamicResource WbTextSecondary}"
+                         VerticalAlignment="Center"
+                         Text="宽度覆盖 (点)" />
+              <TextBox x:Name="CpclWidthTextBox"
+                       Grid.Column="1"
+                       Classes="wb-input"
+                       FontFamily="{DynamicResource WbFontMono}"
+                       Text="{Binding CpclWidthOverrideText, Mode=TwoWay}" />
+            </Grid>
+          </StackPanel>
+
+          <!-- Shared Text Encoding -->
+          <Grid ColumnDefinitions="116,*" ColumnSpacing="8">
+            <TextBlock Grid.Column="0"
+                       FontSize="12"
+                       Foreground="{DynamicResource WbTextSecondary}"
+                       VerticalAlignment="Center"
+                       Text="文本编码" />
+            <ComboBox x:Name="ReRenderEncodingComboBox"
+                      Grid.Column="1"
+                      Classes="wb-combo"
+                      HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding AvailableEncodings}"
+                      SelectedItem="{Binding TextEncodingName, Mode=TwoWay}" />
+          </Grid>
+
+          <TextBlock x:Name="ValidationErrorText"
+                     Foreground="{DynamicResource WbStatusErrorText}"
+                     FontSize="11"
+                     TextWrapping="Wrap"
+                     IsVisible="{Binding ValidationError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                     Text="{Binding ValidationError}" />
+        </StackPanel>
+      </ScrollViewer>
+    </Grid>
+  </Border>
+</UserControl>

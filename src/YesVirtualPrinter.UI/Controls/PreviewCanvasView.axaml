@@ -1,0 +1,127 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:YesVirtualPrinter.UI.ViewModels"
+             x:Class="YesVirtualPrinter.UI.Controls.PreviewCanvasView"
+             x:DataType="vm:PreviewCanvasViewModel">
+  <Border Classes="wb-pane">
+    <Grid RowDefinitions="Auto,*">
+      <!-- Integrated Pane Header & Viewport Toolbar -->
+      <Border Grid.Row="0"
+              Classes="wb-pane-header"
+              Padding="6,4">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+          <TextBlock Grid.Column="0"
+                     Classes="wb-pane-title"
+                     Text="预览" />
+
+          <StackPanel Grid.Column="2"
+                      Orientation="Horizontal"
+                      Spacing="2"
+                      VerticalAlignment="Center">
+            <Button x:Name="ZoomOutButton"
+                    Classes="wb-btn wb-btn-icon"
+                    MinWidth="22"
+                    MinHeight="22"
+                    Padding="4,2"
+                    Content="-"
+                    ToolTip.Tip="缩小"
+                    Command="{Binding ZoomOutCommand}" />
+            <TextBlock x:Name="ZoomIndicatorText"
+                       Width="34"
+                       FontFamily="{DynamicResource WbFontMono}"
+                       FontSize="11"
+                       Foreground="{DynamicResource WbTextPrimary}"
+                       TextAlignment="Center"
+                       VerticalAlignment="Center"
+                       Text="{Binding ZoomText}" />
+            <Button x:Name="ZoomInButton"
+                    Classes="wb-btn wb-btn-icon"
+                    MinWidth="22"
+                    MinHeight="22"
+                    Padding="4,2"
+                    Content="+"
+                    ToolTip.Tip="放大"
+                    Command="{Binding ZoomInCommand}" />
+            <Button x:Name="FitWindowButton"
+                    Classes="wb-btn"
+                    MinHeight="22"
+                    Padding="5,2"
+                    FontSize="11"
+                    Content="适应"
+                    ToolTip.Tip="适应窗口"
+                    Command="{Binding FitToWindowCommand}" />
+
+            <Border Width="1"
+                    Height="16"
+                    Margin="2,0"
+                    Background="{DynamicResource WbBorderStrong}"
+                    VerticalAlignment="Center" />
+
+            <Button x:Name="PrevPageButton"
+                    Classes="wb-btn"
+                    MinHeight="22"
+                    Padding="5,2"
+                    FontSize="11"
+                    Content="上页"
+                    ToolTip.Tip="上一页"
+                    Command="{Binding PreviousPageCommand}"
+                    IsEnabled="{Binding CanGoPrevious}" />
+            <TextBlock x:Name="PageIndicatorText"
+                       MinWidth="34"
+                       FontFamily="{DynamicResource WbFontMono}"
+                       FontSize="11"
+                       Foreground="{DynamicResource WbTextPrimary}"
+                       TextAlignment="Center"
+                       VerticalAlignment="Center"
+                       Text="{Binding PageDisplayText}" />
+            <Button x:Name="NextPageButton"
+                    Classes="wb-btn"
+                    MinHeight="22"
+                    Padding="5,2"
+                    FontSize="11"
+                    Content="下页"
+                    ToolTip.Tip="下一页"
+                    Command="{Binding NextPageCommand}"
+                    IsEnabled="{Binding CanGoNext}" />
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Matte Preview Viewport Well -->
+      <Border x:Name="PreviewViewportWell"
+              Grid.Row="1"
+              Background="{DynamicResource WbBgWell}"
+              ClipToBounds="True">
+        <Grid>
+          <Canvas x:Name="PreviewViewportCanvas"
+                  Background="Transparent"
+                  ClipToBounds="True"
+                  UseLayoutRounding="False">
+            <Border x:Name="PreviewPaperCard"
+                    Canvas.Left="{Binding PaperLeft}"
+                    Canvas.Top="{Binding PaperTop}"
+                    IsVisible="{Binding CurrentPageBitmap, Converter={x:Static ObjectConverters.IsNotNull}}"
+                    Background="#FFFFFF"
+                    BorderBrush="{DynamicResource WbBorderStrong}"
+                    BorderThickness="1">
+              <Image x:Name="PreviewImage"
+                     Source="{Binding CurrentPageBitmap}"
+                     Width="{Binding DisplayWidth}"
+                     Height="{Binding DisplayHeight}"
+                     Stretch="Uniform" />
+            </Border>
+          </Canvas>
+
+          <TextBlock x:Name="PreviewEmptyStateText"
+                     IsVisible="{Binding CurrentPageBitmap, Converter={x:Static ObjectConverters.IsNull}}"
+                     Text="请选择已渲染的打印任务以预览页面"
+                     HorizontalAlignment="Center"
+                     VerticalAlignment="Center"
+                     Foreground="{DynamicResource WbTextMuted}"
+                     FontSize="12"
+                     IsHitTestVisible="False" />
+        </Grid>
+      </Border>
+    </Grid>
+  </Border>
+</UserControl>
