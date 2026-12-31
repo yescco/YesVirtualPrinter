@@ -1,0 +1,144 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:YesVirtualPrinter.UI.ViewModels"
+             x:Class="YesVirtualPrinter.UI.Controls.UpdateBannerView"
+             x:DataType="vm:AppUpdateViewModel"
+             IsVisible="{Binding IsBannerVisible}">
+  <Border x:Name="UpdateBanner"
+          Classes="wb-update-banner"
+          Classes.error="{Binding IsErrorState}"
+          Padding="8,4"
+          BorderThickness="0,0,0,1">
+    <Border.Styles>
+      <Style Selector="Border.wb-update-banner">
+        <Setter Property="Background" Value="{DynamicResource WbStatusInfoTint}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource WbStatusInfo}" />
+      </Style>
+      <Style Selector="Border.wb-update-banner.error">
+        <Setter Property="Background" Value="{DynamicResource WbStatusErrorTint}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource WbStatusError}" />
+      </Style>
+      <Style Selector="Border.wb-update-badge">
+        <Setter Property="Background" Value="{DynamicResource WbStatusInfo}" />
+      </Style>
+      <Style Selector="Border.wb-update-banner.error Border.wb-update-badge">
+        <Setter Property="Background" Value="{DynamicResource WbStatusError}" />
+      </Style>
+      <Style Selector="TextBlock.wb-update-headline">
+        <Setter Property="Foreground" Value="{DynamicResource WbStatusInfoText}" />
+      </Style>
+      <Style Selector="Border.wb-update-banner.error TextBlock.wb-update-headline">
+        <Setter Property="Foreground" Value="{DynamicResource WbStatusErrorText}" />
+      </Style>
+    </Border.Styles>
+
+    <StackPanel Spacing="4">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+        <Border x:Name="UpdateBannerBadge"
+                Grid.Column="0"
+                Classes="wb-update-badge"
+                CornerRadius="2"
+                Padding="5,1"
+                VerticalAlignment="Center">
+          <TextBlock FontSize="11"
+                     FontWeight="Bold"
+                     Foreground="#12151A"
+                     Text="{Binding BannerBadgeText}" />
+        </Border>
+
+        <TextBlock x:Name="UpdateBannerHeadlineText"
+                   Grid.Column="1"
+                   Classes="wb-update-headline"
+                   FontSize="12"
+                   TextWrapping="Wrap"
+                   VerticalAlignment="Center"
+                   MinWidth="120"
+                   Text="{Binding BannerHeadlineText}" />
+
+        <WrapPanel Grid.Column="2"
+                   Orientation="Horizontal"
+                   ItemSpacing="4"
+                   LineSpacing="4"
+                   MaxWidth="440"
+                   VerticalAlignment="Center"
+                   HorizontalAlignment="Right">
+          <Button x:Name="ToggleReleaseNotesButton"
+                  Classes="wb-btn"
+                  Content="{Binding ToggleReleaseNotesButtonText}"
+                  IsVisible="{Binding ShowReleaseNotesToggleButton}"
+                  Command="{Binding ToggleReleaseNotesCommand}" />
+          <Button x:Name="DownloadUpdateButton"
+                  Classes="wb-btn wb-btn-primary"
+                  Content="{Binding DownloadButtonText}"
+                  IsVisible="{Binding ShowDownloadButton}"
+                  Command="{Binding DownloadUpdateCommand}" />
+          <Button x:Name="CancelDownloadButton"
+                  Classes="wb-btn"
+                  Content="取消"
+                  IsVisible="{Binding ShowCancelDownloadButton}"
+                  Command="{Binding CancelDownloadCommand}" />
+          <Button x:Name="RestartAndInstallButton"
+                  Classes="wb-btn wb-btn-primary"
+                  Content="重启并安装"
+                  IsVisible="{Binding ShowRestartAndInstallButton}"
+                  IsEnabled="{Binding CanRestartAndInstall}"
+                  Command="{Binding RestartAndInstallCommand}" />
+          <Button x:Name="SkipVersionButton"
+                  Classes="wb-btn"
+                  Content="跳过此版本"
+                  IsVisible="{Binding ShowSkipVersionButton}"
+                  Command="{Binding SkipVersionCommand}" />
+          <Button x:Name="OpenReleasePageButton"
+                  Classes="wb-btn"
+                  Content="浏览器查看"
+                  Command="{Binding OpenReleasePageCommand}" />
+          <Button x:Name="DismissUpdateBannerButton"
+                  Classes="wb-btn"
+                  Content="稍后"
+                  IsVisible="{Binding ShowDismissButton}"
+                  Command="{Binding DismissBannerCommand}" />
+        </WrapPanel>
+      </Grid>
+
+      <Grid ColumnDefinitions="*,Auto"
+            ColumnSpacing="8"
+            IsVisible="{Binding IsProgressVisible}">
+        <ProgressBar x:Name="UpdateDownloadProgressBar"
+                     Grid.Column="0"
+                     Minimum="0"
+                     Maximum="100"
+                     Height="4"
+                     VerticalAlignment="Center"
+                     Foreground="{DynamicResource WbStatusInfo}"
+                     Background="{DynamicResource WbBgWell}"
+                     IsIndeterminate="{Binding IsProgressIndeterminate}"
+                     Value="{Binding DownloadProgressPercent}" />
+        <TextBlock x:Name="UpdateProgressDetailText"
+                   Grid.Column="1"
+                   FontFamily="{DynamicResource WbFontMono}"
+                   FontSize="11"
+                   Foreground="{DynamicResource WbTextSecondary}"
+                   VerticalAlignment="Center"
+                   Text="{Binding ProgressDetailText}" />
+      </Grid>
+
+      <Border x:Name="ReleaseNotesContainer"
+              Background="{DynamicResource WbBgWell}"
+              BorderBrush="{DynamicResource WbBorderHairline}"
+              BorderThickness="1"
+              CornerRadius="2"
+              Padding="8,5"
+              IsVisible="{Binding IsReleaseNotesExpanded}">
+        <ScrollViewer MaxHeight="110"
+                      HorizontalScrollBarVisibility="Disabled"
+                      VerticalScrollBarVisibility="Auto">
+          <TextBlock x:Name="UpdateReleaseNotesText"
+                     FontSize="11"
+                     Foreground="{DynamicResource WbTextPrimary}"
+                     TextWrapping="Wrap"
+                     Text="{Binding ReleaseNotesText}" />
+        </ScrollViewer>
+      </Border>
+    </StackPanel>
+  </Border>
+</UserControl>

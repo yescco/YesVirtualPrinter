@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using YesVirtualPrinter.Core.Abstractions;
 using YesVirtualPrinter.Infrastructure;
+using YesVirtualPrinter.Infrastructure.Updating;
 using YesVirtualPrinter.UI.ViewModels;
 using YesVirtualPrinter.UI.Views;
 
@@ -34,8 +35,10 @@ public static class AppComposition
         var services = new ServiceCollection();
         services.TryAddSingleton(TimeProvider.System);
         services.AddLogging();
+        services.AddSingleton<IAppVersionProvider>(new AssemblyAppVersionProvider(typeof(AppComposition).Assembly));
         services.AddYesVirtualPrinterInfrastructure(dataDirectory);
         services.AddSingleton<IFileDialogService>(new AvaloniaFileDialogService(ResolveActiveMainWindow));
+        services.AddSingleton<IApplicationShutdownService>(new AvaloniaApplicationShutdownService());
         services.AddSingleton<MainWindowViewModel>();
         services.AddTransient<MainWindow>();
 

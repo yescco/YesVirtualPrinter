@@ -8,6 +8,7 @@ using YesVirtualPrinter.Infrastructure.Network;
 using YesVirtualPrinter.Infrastructure.Pipeline;
 using YesVirtualPrinter.Infrastructure.Rendering;
 using YesVirtualPrinter.Infrastructure.Storage;
+using YesVirtualPrinter.Infrastructure.Updating;
 using YesVirtualPrinter.Infrastructure.Windows;
 
 namespace YesVirtualPrinter.Infrastructure;
@@ -94,6 +95,18 @@ public static class InfrastructureServiceCollectionExtensions
 
         services.AddSingleton<IPrintJobPipeline, PrintJobPipeline>();
         services.AddSingleton<IRawTcpPrintListener, RawTcpPrintListener>();
+
+        services.TryAddSingleton<IAppVersionProvider>(static _ => new AssemblyAppVersionProvider());
+        services.TryAddSingleton<IDetachedProcessStarter, WindowsDetachedProcessStarter>();
+        services.TryAddSingleton<IExternalBrowserLauncher, WindowsExternalBrowserLauncher>();
+        services.TryAddSingleton<IAppUpdateService>(sp => new GitHubAppUpdateService(
+            sp.GetRequiredService<HttpClient>(),
+            sp.GetRequiredService<IAppVersionProvider>(),
+            dataDirectory,
+            resolvedExeProvider,
+            sp.GetRequiredService<IDetachedProcessStarter>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<GitHubAppUpdateService>>()));
 
         return services;
     }

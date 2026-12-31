@@ -11,6 +11,7 @@ using Xunit;
 using YesVirtualPrinter.App;
 using YesVirtualPrinter.Core.Abstractions;
 using YesVirtualPrinter.Core.Models;
+using YesVirtualPrinter.Core.Updating;
 using YesVirtualPrinter.Infrastructure.Windows;
 using YesVirtualPrinter.TestSupport.Harness;
 using YesVirtualPrinter.TestSupport.TestData;
@@ -358,6 +359,9 @@ public sealed class VirtualPrinterAppFixture : IAsyncDisposable
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(timeProvider));
                 services.Replace(ServiceDescriptor.Singleton<IProcessRunner>(processLauncher));
                 services.Replace(ServiceDescriptor.Singleton<IFileDialogService>(fileDialogService));
+                services.Replace(ServiceDescriptor.Singleton<IAppUpdateService>(new NoOpAppUpdateService()));
+                services.Replace(ServiceDescriptor.Singleton<IExternalBrowserLauncher>(new NoOpExternalBrowserLauncher()));
+                services.Replace(ServiceDescriptor.Singleton<IApplicationShutdownService>(new NoOpApplicationShutdownService()));
                 if (overrideGhostscriptLocator)
                 {
                     services.Replace(ServiceDescriptor.Singleton<IGhostscriptPathLocator>(
@@ -415,6 +419,48 @@ public sealed class VirtualPrinterAppFixture : IAsyncDisposable
     private sealed class FixedGhostscriptPathLocator(string? path) : IGhostscriptPathLocator
     {
         public string? ResolvePath(string? configuredPath) => path;
+    }
+
+    private sealed class NoOpAppUpdateService : IAppUpdateService
+    {
+        public Task<UpdateCheckResult> CheckForUpdatesAsync(
+            bool includePrereleases,
+            string? skippedVersion,
+            bool ignoreSkippedVersion,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new UpdateCheckResult(
+                UpdateCheckStatus.UpToDate,
+                new SemanticVersion(1, 0, 0),
+                ReleasesPageUri: UpdateUrlPolicy.ReleasesPageUri));
+
+        public Task<UpdateDownloadResult> DownloadAndVerifyAsync(
+            AppUpdateInfo update,
+            IProgress<UpdateDownloadProgress>? progress = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new UpdateDownloadResult(false, ErrorCode: "NOOP", ErrorMessage: "Disabled in fixture."));
+
+        public Task<UpdateLaunchResult> LaunchInstallerAndHandoffAsync(
+            string verifiedInstallerPath,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new UpdateLaunchResult(false, "NOOP", "Disabled in fixture."));
+
+        public void CleanupStaleUpdateFiles()
+        {
+            // No-op in fixture.
+        }
+    }
+
+    private sealed class NoOpExternalBrowserLauncher : IExternalBrowserLauncher
+    {
+        public bool TryOpenReleasePage(Uri uri) => false;
+    }
+
+    private sealed class NoOpApplicationShutdownService : IApplicationShutdownService
+    {
+        public void RequestShutdown()
+        {
+            // No-op in fixture.
+        }
     }
 
     private sealed class JobSignalTracker : IDisposable

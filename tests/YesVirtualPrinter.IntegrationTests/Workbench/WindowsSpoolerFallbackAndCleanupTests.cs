@@ -667,6 +667,54 @@ public sealed class WindowsSpoolerFallbackAndCleanupTests
         }
     }
 
+    [Fact]
+    public async Task UninstallCleanupService_WhenUpdatesDirectoryExists_DeletesCleanDirAndRefusesReparsePoint()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var tempDir = new TempDirectoryScope("uninstall-cleanup-updates");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string cleanDataDir = tempDir.GetPath("YesVirtualPrinter");
+        string cleanUpdatesDir = Path.Combine(cleanDataDir, "updates");
+        Directory.CreateDirectory(cleanUpdatesDir);
+        await File.WriteAllBytesAsync(Path.Combine(cleanUpdatesDir, "YesVirtualPrinter-1.2.0-win-x64.msi"), [1, 2, 3], ct);
+
+        var spoolerAdmin = new RecordingSpoolerAdminService();
+        var cleanupService = new UninstallCleanupService(
+            spoolerAdmin,
+            logGuard.CreateLogger<UninstallCleanupService>());
+
+        AdminTaskResult cleanResult = await cleanupService.ExecuteAsync(cleanDataDir, ct);
+        cleanResult.Success.ShouldBeTrue();
+        Directory.Exists(cleanDataDir).ShouldBeFalse();
+
+        string targetDir = tempDir.GetPath("TargetOutside");
+        Directory.CreateDirectory(targetDir);
+        string linkedDataDir = tempDir.GetPath("YesVirtualPrinterLinked");
+        string linkedUpdatesDir = Path.Combine(linkedDataDir, "updates");
+        Directory.CreateDirectory(linkedUpdatesDir);
+        string nestedJunction = Path.Combine(linkedUpdatesDir, "linked");
+
+        try
+        {
+            await CreateDirectoryJunctionAsync(nestedJunction, targetDir, ct);
+            await cleanupService.ExecuteAsync(linkedDataDir, ct);
+
+            Directory.Exists(linkedDataDir).ShouldBeTrue();
+            Directory.Exists(nestedJunction).ShouldBeTrue();
+            logGuard.AssertClean();
+        }
+        finally
+        {
+            DeleteJunctionIfExists(nestedJunction);
+        }
+    }
+
     private static async Task CreateDirectoryJunctionAsync(string linkPath, string targetPath, CancellationToken cancellationToken)
     {
         var startInfo = new ProcessStartInfo

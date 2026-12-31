@@ -1,5 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <InternalsVisibleTo Include="YesVirtualPrinter.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\YesVirtualPrinter.Core\YesVirtualPrinter.Core.csproj" />
   </ItemGroup>
 

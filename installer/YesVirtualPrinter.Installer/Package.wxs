@@ -17,6 +17,14 @@
     <Icon Id="AppIcon.ico" SourceFile="$(var.SourceDir)\..\..\src\YesVirtualPrinter.UI\Assets\app-icon.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
 
+    <Property Id="INSTALLFOLDER">
+      <RegistrySearch Id="FindInstallFolder"
+                      Root="HKLM"
+                      Key="Software\YesVirtualPrinter"
+                      Name="InstallDir"
+                      Type="raw" />
+    </Property>
+
     <WixVariable Id="WixUILicenseRtf" Value="$(var.SourceDir)\License.rtf" />
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
 
@@ -43,6 +51,11 @@
                      Type="integer"
                      Value="1"
                      KeyPath="yes" />
+      <RegistryValue Root="HKLM"
+                     Key="Software\YesVirtualPrinter"
+                     Name="InstallDir"
+                     Type="string"
+                     Value="[INSTALLFOLDER]" />
       <Shortcut Id="StartMenuShortcut"
                 Directory="ApplicationProgramsFolder"
                 Name="Yes Virtual Printer"

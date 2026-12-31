@@ -22,6 +22,7 @@ public sealed partial class UninstallCleanupService(
     private const string SettingsFileName = "settings.json";
     private const string JobsDatabaseFileName = "jobs.db";
     private const string JobsDirectoryName = "jobs";
+    private const string UpdatesDirectoryName = "updates";
 
     private static readonly EnumerationOptions InspectAllEntriesOptions = new()
     {
@@ -292,7 +293,8 @@ public sealed partial class UninstallCleanupService(
 
             if (entry is DirectoryInfo subDirectory)
             {
-                if (!string.Equals(subDirectory.Name, JobsDirectoryName, StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(subDirectory.Name, JobsDirectoryName, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(subDirectory.Name, UpdatesDirectoryName, StringComparison.OrdinalIgnoreCase))
                 {
                     return false;
                 }

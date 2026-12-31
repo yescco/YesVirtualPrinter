@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.Logging;
 using YesVirtualPrinter.Core.Abstractions;
 using YesVirtualPrinter.Core.Models;
+using YesVirtualPrinter.Core.Updating;
 
 namespace YesVirtualPrinter.UI.ViewModels;
 
@@ -17,6 +18,7 @@ namespace YesVirtualPrinter.UI.ViewModels;
 public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDisposable
 {
     private const long MaxCachedPayloadBytes = 2_097_152;
+    private static readonly TimeSpan RestartDrainTimeout = TimeSpan.FromSeconds(8);
 
     private readonly IJobRepository _repository;
     private readonly ISettingsStore _settingsStore;
@@ -26,6 +28,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly IWindowsPrinterManager _printerManager;
     private readonly IFileDialogService _fileDialogService;
     private readonly ILogger<MainWindowViewModel> _logger;
+    private readonly IAppUpdateService? _updateService;
+    private readonly IExternalBrowserLauncher? _browserLauncher;
+    private readonly IApplicationShutdownService? _shutdownService;
     private readonly ConcurrentDictionary<Guid, byte[]> _payloadCache = new();
     private readonly Channel<PrintJob> _jobUpdateChannel = Channel.CreateUnbounded<PrintJob>(new UnboundedChannelOptions
     {
@@ -33,9 +38,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         SingleWriter = false,
     });
     private readonly CancellationTokenSource _disposeCts = new();
+    private readonly SemaphoreSlim _updateCheckLock = new(1, 1);
+    private readonly Lock _downloadSync = new();
 
     private AppSettings _currentSettings = new();
     private Task? _jobUpdatePumpTask;
+    private Task? _startupUpdateCheckTask;
+    private CancellationTokenSource? _downloadCts;
     private PrintJobItemViewModel? _selectedJob;
     private string? _alertMessage;
     private bool _hasAlert;
@@ -53,6 +62,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     /// <param name="printerManager">Windows printer registration manager.</param>
     /// <param name="fileDialogService">Desktop file dialog service.</param>
     /// <param name="logger">Logger instance.</param>
+    /// <param name="versionProvider">Optional running application version provider.</param>
+    /// <param name="updateService">Optional application update service.</param>
+    /// <param name="browserLauncher">Optional external browser launcher for Releases links.</param>
+    /// <param name="shutdownService">Optional graceful application shutdown coordinator.</param>
     public MainWindowViewModel(
         IJobRepository repository,
         ISettingsStore settingsStore,
@@ -61,7 +74,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         IGhostscriptPathLocator ghostscriptPathLocator,
         IWindowsPrinterManager printerManager,
         IFileDialogService fileDialogService,
-        ILogger<MainWindowViewModel> logger)
+        ILogger<MainWindowViewModel> logger,
+        IAppVersionProvider? versionProvider = null,
+        IAppUpdateService? updateService = null,
+        IExternalBrowserLauncher? browserLauncher = null,
+        IApplicationShutdownService? shutdownService = null)
     {
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(settingsStore);
@@ -80,7 +97,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _printerManager = printerManager;
         _fileDialogService = fileDialogService;
         _logger = logger;
+        _updateService = updateService;
+        _browserLauncher = browserLauncher;
+        _shutdownService = shutdownService;
 
+        AppUpdate.CurrentVersionText = versionProvider?.DisplayVersion ?? "v1.0.0";
         DismissAlertCommand = new RelayCommand(ClearAlert);
     }
 
@@ -118,6 +139,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     /// <summary>Gets the printer/listener status bar child view model.</summary>
     public PrinterStatusViewModel PrinterStatus { get; } = new();
+
+    /// <summary>Gets the application update banner and footer child view model.</summary>
+    public AppUpdateViewModel AppUpdate { get; } = new();
 
     /// <summary>Gets or sets the active workbench alert or error message.</summary>
     public string? AlertMessage
@@ -188,6 +212,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             .GetStatusAsync(_currentSettings.PrinterName, effectivePort, cancellationToken)
             .ConfigureAwait(true);
         PrinterStatus.RegistrationState = printerStatus.RegistrationState;
+
+        _updateService?.CleanupStaleUpdateFiles();
+        if (_updateService is not null && _currentSettings.AutoCheckForUpdates)
+        {
+            bool includePrereleases = _currentSettings.IncludePrereleases;
+            string? skippedVersion = _currentSettings.SkippedUpdateVersion;
+            _startupUpdateCheckTask = Task.Run(
+                () => RunStartupUpdateCheckAsync(includePrereleases, skippedVersion, _disposeCts.Token),
+                CancellationToken.None);
+        }
     }
 
     /// <summary>
@@ -236,6 +270,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         UnsubscribeChildViewModelCallbacks();
 
         _jobUpdateChannel.Writer.TryComplete();
+        await CancelActiveDownloadAsync().ConfigureAwait(false);
         await _disposeCts.CancelAsync().ConfigureAwait(false);
 
         if (_jobUpdatePumpTask is not null)
@@ -250,9 +285,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             }
         }
 
+        if (_startupUpdateCheckTask is not null)
+        {
+            try
+            {
+                await _startupUpdateCheckTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected during shutdown.
+            }
+        }
+
         PreviewCanvas.Dispose();
         await _listener.StopAsync(CancellationToken.None).ConfigureAwait(false);
         await _pipeline.DisposeAsync().ConfigureAwait(false);
+        _updateCheckLock.Dispose();
         _disposeCts.Dispose();
     }
 
@@ -266,6 +314,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         PrinterStatus.UnregisterRequested += OnUnregisterPrinterRequestedAsync;
         PrinterStatus.SelectGhostscriptRequested += OnSelectGhostscriptRequestedAsync;
         PrinterStatus.ToggleListenerRequested += OnToggleListenerRequestedAsync;
+        AppUpdate.CheckForUpdatesRequested += OnManualCheckForUpdatesRequestedAsync;
+        AppUpdate.DownloadUpdateRequested += OnDownloadUpdateRequestedAsync;
+        AppUpdate.CancelDownloadRequested += OnCancelDownloadRequested;
+        AppUpdate.RestartAndInstallRequested += OnRestartAndInstallRequestedAsync;
+        AppUpdate.SkipVersionRequested += OnSkipVersionRequestedAsync;
+        AppUpdate.OpenReleasePageRequested += OnOpenReleasePageRequested;
     }
 
     private void UnsubscribeChildViewModelCallbacks()
@@ -278,6 +332,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         PrinterStatus.UnregisterRequested -= OnUnregisterPrinterRequestedAsync;
         PrinterStatus.SelectGhostscriptRequested -= OnSelectGhostscriptRequestedAsync;
         PrinterStatus.ToggleListenerRequested -= OnToggleListenerRequestedAsync;
+        AppUpdate.CheckForUpdatesRequested -= OnManualCheckForUpdatesRequestedAsync;
+        AppUpdate.DownloadUpdateRequested -= OnDownloadUpdateRequestedAsync;
+        AppUpdate.CancelDownloadRequested -= OnCancelDownloadRequested;
+        AppUpdate.RestartAndInstallRequested -= OnRestartAndInstallRequestedAsync;
+        AppUpdate.SkipVersionRequested -= OnSkipVersionRequestedAsync;
+        AppUpdate.OpenReleasePageRequested -= OnOpenReleasePageRequested;
     }
 
     private void OnPipelineJobChanged(object? sender, PrintJobChangedEventArgs args)
@@ -694,6 +754,364 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         HasAlert = false;
     }
 
+    private async Task RunStartupUpdateCheckAsync(bool includePrereleases, string? skippedVersion, CancellationToken ct)
+    {
+        if (_updateService is null || ct.IsCancellationRequested)
+        {
+            return;
+        }
+
+        bool lockAcquired = false;
+        try
+        {
+            await _updateCheckLock.WaitAsync(ct).ConfigureAwait(false);
+            lockAcquired = true;
+
+            UpdateCheckResult result = await _updateService
+                .CheckForUpdatesAsync(includePrereleases, skippedVersion, ignoreSkippedVersion: false, ct)
+                .ConfigureAwait(false);
+
+            if (result.Status == UpdateCheckStatus.UpdateAvailable && result.AvailableUpdate is { } update)
+            {
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (!_disposed && AppUpdate.State == AppUpdateBannerState.Hidden)
+                    {
+                        AppUpdate.ShowUpdateAvailable(update);
+                    }
+                }).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Expected during shutdown.
+        }
+        catch (ObjectDisposedException)
+        {
+            // Expected during shutdown.
+        }
+        catch (Exception ex)
+        {
+            LogStartupUpdateCheckWarning(_logger, ex);
+        }
+        finally
+        {
+            if (lockAcquired && !_disposed)
+            {
+                try
+                {
+                    _updateCheckLock.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Ignored during teardown.
+                }
+            }
+        }
+    }
+
+    private async Task OnManualCheckForUpdatesRequestedAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_updateService is null)
+        {
+            await RunOnUiThreadAsync(() => AppUpdate.SetFooterStatus("未启用更新服务")).ConfigureAwait(true);
+            return;
+        }
+
+        await RunOnUiThreadAsync(() => AppUpdate.SetChecking(true)).ConfigureAwait(true);
+        bool lockAcquired = false;
+        try
+        {
+            await _updateCheckLock.WaitAsync(_disposeCts.Token).ConfigureAwait(true);
+            lockAcquired = true;
+
+            UpdateCheckResult result = await _updateService
+                .CheckForUpdatesAsync(
+                    _currentSettings.IncludePrereleases,
+                    _currentSettings.SkippedUpdateVersion,
+                    ignoreSkippedVersion: true,
+                    _disposeCts.Token)
+                .ConfigureAwait(true);
+
+            await RunOnUiThreadAsync(() => ApplyManualUpdateCheckResult(result)).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (_disposeCts.IsCancellationRequested)
+        {
+            // Expected during shutdown.
+        }
+        finally
+        {
+            if (lockAcquired && !_disposed)
+            {
+                try
+                {
+                    _updateCheckLock.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Ignored during teardown.
+                }
+            }
+
+            if (!_disposed)
+            {
+                await RunOnUiThreadAsync(() => AppUpdate.SetChecking(false)).ConfigureAwait(true);
+            }
+        }
+    }
+
+    private void ApplyManualUpdateCheckResult(UpdateCheckResult result)
+    {
+        switch (result.Status)
+        {
+            case UpdateCheckStatus.UpdateAvailable when result.AvailableUpdate is { } update:
+                AppUpdate.ShowUpdateAvailable(update);
+                break;
+
+            case UpdateCheckStatus.UpToDate:
+                AppUpdate.SetFooterStatus("已是最新");
+                if (AppUpdate.State == AppUpdateBannerState.Error)
+                {
+                    AppUpdate.HideBanner();
+                }
+
+                break;
+
+            case UpdateCheckStatus.Failed:
+                AppUpdate.ShowError(
+                    string.IsNullOrWhiteSpace(result.ErrorMessage) ? "检查更新失败，请稍后重试。" : result.ErrorMessage,
+                    result.ReleasesPageUri ?? UpdateUrlPolicy.ReleasesPageUri);
+                break;
+        }
+    }
+
+    private async Task OnDownloadUpdateRequestedAsync(AppUpdateInfo update)
+    {
+        if (_disposed || _updateService is null)
+        {
+            return;
+        }
+
+        CancellationTokenSource downloadCts = await BeginNewDownloadCancellationAsync().ConfigureAwait(true);
+        await RunOnUiThreadAsync(() => AppUpdate.ShowDownloading(update)).ConfigureAwait(true);
+
+        var progress = new UiDispatchProgress(updateProgress =>
+        {
+            if (!_disposed && AppUpdate.State == AppUpdateBannerState.Downloading)
+            {
+                AppUpdate.ApplyDownloadProgress(updateProgress);
+            }
+        });
+
+        try
+        {
+            UpdateDownloadResult downloadResult = await _updateService
+                .DownloadAndVerifyAsync(update, progress, downloadCts.Token)
+                .ConfigureAwait(true);
+
+            await RunOnUiThreadAsync(() => ApplyDownloadResult(update, downloadResult)).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (!_disposeCts.IsCancellationRequested)
+        {
+            await RunOnUiThreadAsync(AppUpdate.RestoreAfterDownloadCancelled).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected during shutdown.
+        }
+        finally
+        {
+            EndDownloadCancellation(downloadCts);
+        }
+    }
+
+    private void ApplyDownloadResult(AppUpdateInfo update, UpdateDownloadResult downloadResult)
+    {
+        if (downloadResult.Success && !string.IsNullOrWhiteSpace(downloadResult.InstallerFilePath))
+        {
+            AppUpdate.ShowReadyToInstall(update, downloadResult.InstallerFilePath);
+            return;
+        }
+
+        if (downloadResult.IsCancelled)
+        {
+            AppUpdate.RestoreAfterDownloadCancelled();
+            return;
+        }
+
+        string message = string.IsNullOrWhiteSpace(downloadResult.ErrorMessage)
+            ? "下载或校验更新包失败。"
+            : downloadResult.ErrorMessage;
+        AppUpdate.ShowError(message, update.ReleasePageUri, retainedUpdate: update);
+    }
+
+    private async Task OnRestartAndInstallRequestedAsync(string verifiedInstallerPath)
+    {
+        if (_disposed || _updateService is null)
+        {
+            return;
+        }
+
+        AppUpdateInfo? activeUpdate = AppUpdate.AvailableUpdate;
+        bool wasListening = _listener.IsListening;
+        int currentPort = GetEffectivePort();
+
+        await RunOnUiThreadAsync(() => AppUpdate.ShowInstalling(activeUpdate, "正在停止监听并等待在途打印任务完成…")).ConfigureAwait(true);
+        await _listener.StopAsync(_disposeCts.Token).ConfigureAwait(true);
+        await RunOnUiThreadAsync(() => SyncListenerStatus(null)).ConfigureAwait(true);
+
+        _ = await _pipeline.WaitForIdleAsync(RestartDrainTimeout, _disposeCts.Token).ConfigureAwait(true);
+        await RunOnUiThreadAsync(() => AppUpdate.ShowInstalling(activeUpdate, "正在启动安装程序…")).ConfigureAwait(true);
+
+        UpdateLaunchResult launchResult = await _updateService
+            .LaunchInstallerAndHandoffAsync(verifiedInstallerPath, _disposeCts.Token)
+            .ConfigureAwait(true);
+
+        if (launchResult.Success)
+        {
+            _shutdownService?.RequestShutdown();
+            return;
+        }
+
+        if (wasListening)
+        {
+            ListenerStartResult restartResult = await _listener
+                .StartAsync(currentPort, _currentSettings.IdleFrameTimeoutMs, _currentSettings.MaxPayloadBytes, _disposeCts.Token)
+                .ConfigureAwait(true);
+            await RunOnUiThreadAsync(() => ApplyListenerStartResult(restartResult, currentPort)).ConfigureAwait(true);
+        }
+
+        string message = string.IsNullOrWhiteSpace(launchResult.ErrorMessage)
+            ? "无法启动升级交接进程。"
+            : launchResult.ErrorMessage;
+        await RunOnUiThreadAsync(() => AppUpdate.ShowError(message, AppUpdate.TargetReleasePageUri, activeUpdate)).ConfigureAwait(true);
+    }
+
+    private async Task OnSkipVersionRequestedAsync(AppUpdateInfo update)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _currentSettings = _currentSettings with { SkippedUpdateVersion = update.Version.NormalizedVersion };
+        await _settingsStore.SaveAsync(_currentSettings, _disposeCts.Token).ConfigureAwait(true);
+        await RunOnUiThreadAsync(() =>
+        {
+            AppUpdate.SetFooterStatus($"已跳过 {update.TagName}");
+            AppUpdate.HideBanner();
+        }).ConfigureAwait(true);
+    }
+
+    private void OnOpenReleasePageRequested(Uri uri)
+    {
+        _ = _browserLauncher?.TryOpenReleasePage(uri);
+    }
+
+    private void OnCancelDownloadRequested()
+    {
+        _ = CancelActiveDownloadAsync();
+    }
+
+    private async Task<CancellationTokenSource> BeginNewDownloadCancellationAsync()
+    {
+        CancellationTokenSource? previous;
+        CancellationTokenSource next = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+        lock (_downloadSync)
+        {
+            previous = _downloadCts;
+            _downloadCts = next;
+        }
+
+        if (previous is not null)
+        {
+            try
+            {
+                await previous.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Previous cancellation source already completed and disposed.
+            }
+
+            previous.Dispose();
+        }
+
+        return next;
+    }
+
+    private async Task CancelActiveDownloadAsync()
+    {
+        CancellationTokenSource? current;
+        lock (_downloadSync)
+        {
+            current = _downloadCts;
+        }
+
+        if (current is not null)
+        {
+            try
+            {
+                await current.CancelAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Active cancellation source already completed and disposed.
+            }
+        }
+    }
+
+    private void EndDownloadCancellation(CancellationTokenSource completed)
+    {
+        bool shouldDispose = false;
+        lock (_downloadSync)
+        {
+            if (ReferenceEquals(_downloadCts, completed))
+            {
+                _downloadCts = null;
+                shouldDispose = true;
+            }
+        }
+
+        if (shouldDispose)
+        {
+            completed.Dispose();
+        }
+    }
+
+    private static async Task RunOnUiThreadAsync(Action action)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return;
+        }
+
+        await Dispatcher.UIThread.InvokeAsync(action);
+    }
+
+    private sealed class UiDispatchProgress(Action<UpdateDownloadProgress> callback) : IProgress<UpdateDownloadProgress>
+    {
+        public void Report(UpdateDownloadProgress value)
+        {
+            if (Dispatcher.UIThread.CheckAccess())
+            {
+                callback(value);
+                return;
+            }
+
+            Dispatcher.UIThread.Post(() => callback(value));
+        }
+    }
+
     [LoggerMessage(EventId = 80, Level = LogLevel.Warning, Message = "Printer admin action warning ({ErrorCode}): {Message}")]
     private static partial void LogPrinterAdminWarning(ILogger logger, string errorCode, string message);
+
+    [LoggerMessage(EventId = 81, Level = LogLevel.Warning, Message = "Startup update check encountered an unexpected error")]
+    private static partial void LogStartupUpdateCheckWarning(ILogger logger, Exception exception);
 }

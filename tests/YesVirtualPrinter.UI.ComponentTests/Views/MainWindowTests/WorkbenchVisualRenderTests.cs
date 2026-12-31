@@ -475,6 +475,9 @@ public sealed class WorkbenchVisualRenderTests
             _ = args;
         }
 
+        public Task<bool> WaitForIdleAsync(TimeSpan timeout, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 

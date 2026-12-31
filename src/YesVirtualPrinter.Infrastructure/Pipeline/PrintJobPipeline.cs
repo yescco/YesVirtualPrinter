@@ -123,6 +123,43 @@ public sealed partial class PrintJobPipeline : IPrintJobPipeline
     }
 
     /// <inheritdoc />
+    public async Task<bool> WaitForIdleAsync(TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (_activeRenderTasks.IsEmpty)
+        {
+            return true;
+        }
+
+        if (timeout <= TimeSpan.Zero)
+        {
+            return false;
+        }
+
+        using var timeoutCts = new CancellationTokenSource(timeout, _timeProvider);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+
+        while (true)
+        {
+            Task[] pending = [.. _activeRenderTasks.Values];
+            if (pending.Length == 0)
+            {
+                return true;
+            }
+
+            try
+            {
+                await Task.WhenAll(pending).WaitAsync(linkedCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {
         if (_disposed)

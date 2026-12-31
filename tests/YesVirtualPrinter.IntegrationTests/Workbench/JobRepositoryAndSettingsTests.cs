@@ -110,6 +110,9 @@ public sealed class JobRepositoryAndSettingsTests
         initial.ListenPort.ShouldBe(9100);
         initial.MaxHistoryJobs.ShouldBe(100);
         initial.DefaultTextEncodingName.ShouldBe("GB18030");
+        initial.AutoCheckForUpdates.ShouldBeTrue();
+        initial.IncludePrereleases.ShouldBeFalse();
+        initial.SkippedUpdateVersion.ShouldBeNull();
 
         var updated = new AppSettings
         {
@@ -126,6 +129,9 @@ public sealed class JobRepositoryAndSettingsTests
             DefaultTextEncodingName = "UTF-8",
             PostScriptTimeout = TimeSpan.FromSeconds(45),
             LabelaryPageTimeout = TimeSpan.FromSeconds(20),
+            AutoCheckForUpdates = false,
+            IncludePrereleases = true,
+            SkippedUpdateVersion = "1.2.3-rc.1",
         };
 
         await store.SaveAsync(updated, ct);
@@ -157,7 +163,8 @@ public sealed class JobRepositoryAndSettingsTests
               "defaultZplDpmm": 10,
               "defaultEscPosPaperWidthMm": 72,
               "postScriptTimeout": "00:00:00",
-              "labelaryPageTimeout": "00:10:00"
+              "labelaryPageTimeout": "00:10:00",
+              "skippedUpdateVersion": "v1.4.2-rc.1"
             }
             """,
             ct);
@@ -173,6 +180,7 @@ public sealed class JobRepositoryAndSettingsTests
         sanitized.DefaultEscPosPaperWidthMm.ShouldBe(80);
         sanitized.PostScriptTimeout.ShouldBe(TimeSpan.FromSeconds(30));
         sanitized.LabelaryPageTimeout.ShouldBe(TimeSpan.FromMinutes(2));
+        sanitized.SkippedUpdateVersion.ShouldBe("1.4.2-rc.1");
 
         await File.WriteAllTextAsync(
             settingsPath,
@@ -184,13 +192,19 @@ public sealed class JobRepositoryAndSettingsTests
               "maxHistoryJobs": 5000,
               "defaultPostScriptDpi": -1,
               "postScriptTimeout": "00:00:00.010",
-              "labelaryPageTimeout": "-00:00:01"
+              "labelaryPageTimeout": "-00:00:01",
+              "skippedUpdateVersion": "not-a-semver"
             }
             """,
             ct);
 
         AppSettings sanitizedFallbacks = await store.LoadAsync(ct);
 
+        AssertSanitizedFallbacks(sanitizedFallbacks);
+    }
+
+    private static void AssertSanitizedFallbacks(AppSettings sanitizedFallbacks)
+    {
         sanitizedFallbacks.ListenPort.ShouldBe(9100);
         sanitizedFallbacks.IdleFrameTimeoutMs.ShouldBe(500);
         sanitizedFallbacks.MaxPayloadBytes.ShouldBe(104_857_600);
@@ -198,6 +212,7 @@ public sealed class JobRepositoryAndSettingsTests
         sanitizedFallbacks.DefaultPostScriptDpi.ShouldBe(150);
         sanitizedFallbacks.PostScriptTimeout.ShouldBe(TimeSpan.FromMilliseconds(50));
         sanitizedFallbacks.LabelaryPageTimeout.ShouldBe(TimeSpan.FromSeconds(15));
+        sanitizedFallbacks.SkippedUpdateVersion.ShouldBeNull();
     }
 
     private static SqliteJobRepository CreateRepository(string dataDir, TimeProvider timeProvider, FakeLogGuard logGuard)

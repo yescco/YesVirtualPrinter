@@ -60,4 +60,12 @@ public interface IPrintJobPipeline : IAsyncDisposable
     /// </summary>
     /// <param name="args">Rejection details.</param>
     void NotifyFrameRejected(FrameRejectedEventArgs args);
+
+    /// <summary>
+    /// Waits for currently active background rendering tasks to complete, up to <paramref name="timeout"/>.
+    /// </summary>
+    /// <param name="timeout">Maximum duration to wait for active renders to finish.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="true"/> if all active renders finished before timeout; otherwise <see langword="false"/>.</returns>
+    Task<bool> WaitForIdleAsync(TimeSpan timeout, CancellationToken cancellationToken = default);
 }

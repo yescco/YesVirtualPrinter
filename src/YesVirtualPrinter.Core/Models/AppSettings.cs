@@ -69,4 +69,19 @@ public sealed record AppSettings
     /// Gets the per-page HTTP timeout applied to Labelary API requests.
     /// </summary>
     public TimeSpan LabelaryPageTimeout { get; init; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Gets a value indicating whether the application silently checks for updates on startup.
+    /// </summary>
+    public bool AutoCheckForUpdates { get; init; } = true;
+
+    /// <summary>
+    /// Gets a value indicating whether prerelease versions are included when checking for updates.
+    /// </summary>
+    public bool IncludePrereleases { get; init; }
+
+    /// <summary>
+    /// Gets the normalized semantic version string skipped by the user for automatic update prompts.
+    /// </summary>
+    public string? SkippedUpdateVersion { get; init; }
 }

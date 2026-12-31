@@ -1,6 +1,7 @@
 using System.Text.Json;
 using YesVirtualPrinter.Core.Abstractions;
 using YesVirtualPrinter.Core.Models;
+using YesVirtualPrinter.Core.Updating;
 
 namespace YesVirtualPrinter.Infrastructure.Storage;
 
@@ -110,6 +111,9 @@ public sealed class JsonSettingsStore : ISettingsStore
             MinLabelaryPageTimeout,
             MaxLabelaryPageTimeout,
             Defaults.LabelaryPageTimeout),
+        SkippedUpdateVersion = SemanticVersion.TryParse(settings.SkippedUpdateVersion, out SemanticVersion? skipped) && skipped is not null
+            ? skipped.NormalizedVersion
+            : null,
     };
 
     private static int ClampInt(int value, int min, int max, int fallback)
