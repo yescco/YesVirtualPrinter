@@ -8,6 +8,10 @@ namespace YesVirtualPrinter.Core.Rendering.Cpcl;
 /// </summary>
 public sealed class CpclByteParser
 {
+    private const int MaxExpandedGraphicsWidthBytes = 512;
+    private const int MaxExpandedGraphicsHeightRows = 8192;
+    private const long MaxExpandedGraphicsHexChars = 8L * 1024 * 1024;
+
     private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
     private readonly Encoding _encoding;
 
@@ -335,14 +339,20 @@ public sealed class CpclByteParser
             || !TryParseInt(tokens[1], out int heightRows)
             || !TryParseInt(tokens[2], out int x)
             || !TryParseInt(tokens[3], out int y)
-            || widthBytes <= 0
-            || heightRows <= 0)
+            || widthBytes is <= 0 or > MaxExpandedGraphicsWidthBytes
+            || heightRows is <= 0 or > MaxExpandedGraphicsHeightRows)
         {
             return;
         }
 
+        long expectedHexCharsLong = (long)widthBytes * heightRows * 2L;
+        if (expectedHexCharsLong > MaxExpandedGraphicsHexChars)
+        {
+            return;
+        }
+
+        int expectedHexChars = (int)expectedHexCharsLong;
         string hexPayload = string.Concat(tokens.Skip(4));
-        int expectedHexChars = widthBytes * heightRows * 2;
         if (hexPayload.Length < expectedHexChars)
         {
             return;

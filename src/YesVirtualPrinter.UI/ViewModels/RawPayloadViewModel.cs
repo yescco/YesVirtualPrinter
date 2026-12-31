@@ -35,15 +35,15 @@ public sealed class RawPayloadViewModel : ObservableObject
     }
 
     /// <summary>Raised when the user requests replaying the inspected job.</summary>
-    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract per Phase D0 specification.")]
+    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract for MVVM command delegation.")]
     public event Func<Guid, Task>? ReplayRequested;
 
     /// <summary>Raised when the user requests exporting rendered PNG pages.</summary>
-    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract per Phase D0 specification.")]
+    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract for MVVM command delegation.")]
     public event Func<Guid, Task>? ExportPngRequested;
 
     /// <summary>Raised when the user requests exporting the raw <c>.prn</c> payload.</summary>
-    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract per Phase D0 specification.")]
+    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract for MVVM command delegation.")]
     public event Func<Guid, Task>? ExportPrnRequested;
 
     /// <summary>Gets or sets a value indicating whether Hex view mode is active.</summary>

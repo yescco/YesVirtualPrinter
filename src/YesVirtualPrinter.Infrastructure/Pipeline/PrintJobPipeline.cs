@@ -80,7 +80,7 @@ public sealed partial class PrintJobPipeline : IPrintJobPipeline
             .ConfigureAwait(false);
 
         RaiseJobChanged(queuedJob);
-        ScheduleBackgroundRender(queuedJob, rawPayload);
+        ScheduleBackgroundRender(queuedJob);
 
         await _repository.EnforceFifoLimitAsync(settings.MaxHistoryJobs, cancellationToken).ConfigureAwait(false);
         return queuedJob;
@@ -98,10 +98,9 @@ public sealed partial class PrintJobPipeline : IPrintJobPipeline
         PrintJob existing = await _repository.GetJobAsync(jobId, cancellationToken).ConfigureAwait(false)
             ?? throw new KeyNotFoundException($"Print job '{jobId}' was not found.");
 
-        byte[] rawPayload = await _repository.ReadRawPayloadAsync(jobId, cancellationToken).ConfigureAwait(false);
         PrintJob updatedTarget = existing with { RenderParameters = newParameters };
 
-        return await RenderJobCoreAsync(updatedTarget, rawPayload, cancellationToken).ConfigureAwait(false);
+        return await RenderJobCoreAsync(updatedTarget, tolerateEviction: false, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -151,7 +150,7 @@ public sealed partial class PrintJobPipeline : IPrintJobPipeline
         _renderSemaphore.Dispose();
     }
 
-    private void ScheduleBackgroundRender(PrintJob job, byte[] rawPayload)
+    private void ScheduleBackgroundRender(PrintJob job)
     {
         Guid trackingId = Guid.NewGuid();
         Task renderTask = Task.Run(
@@ -159,7 +158,7 @@ public sealed partial class PrintJobPipeline : IPrintJobPipeline
             {
                 try
                 {
-                    await RenderJobCoreAsync(job, rawPayload, _disposeCts.Token).ConfigureAwait(false);
+                    await RenderJobCoreAsync(job, tolerateEviction: true, _disposeCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -179,12 +178,18 @@ public sealed partial class PrintJobPipeline : IPrintJobPipeline
         _activeRenderTasks[trackingId] = renderTask;
     }
 
-    private async Task<PrintJob> RenderJobCoreAsync(PrintJob job, byte[] rawPayload, CancellationToken cancellationToken)
+    private async Task<PrintJob> RenderJobCoreAsync(PrintJob job, bool tolerateEviction, CancellationToken cancellationToken)
     {
         await _renderSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (await _repository.GetJobAsync(job.Id, cancellationToken).ConfigureAwait(false) is null)
+            {
+                return job;
+            }
+
+            byte[]? rawPayload = await TryReadPayloadAsync(job.Id, tolerateEviction, cancellationToken).ConfigureAwait(false);
+            if (rawPayload is null)
             {
                 return job;
             }
@@ -233,6 +238,19 @@ public sealed partial class PrintJobPipeline : IPrintJobPipeline
         finally
         {
             _renderSemaphore.Release();
+        }
+    }
+
+    private async Task<byte[]?> TryReadPayloadAsync(Guid jobId, bool tolerateEviction, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _repository.ReadRawPayloadAsync(jobId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (tolerateEviction && ex is KeyNotFoundException or FileNotFoundException or DirectoryNotFoundException)
+        {
+            LogRenderAbortedAfterEviction(_logger, jobId);
+            return null;
         }
     }
 

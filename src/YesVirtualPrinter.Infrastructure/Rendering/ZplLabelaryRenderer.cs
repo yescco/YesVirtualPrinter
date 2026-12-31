@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using SkiaSharp;
 using YesVirtualPrinter.Core.Abstractions;
@@ -14,6 +15,11 @@ namespace YesVirtualPrinter.Infrastructure.Rendering;
 public sealed partial class ZplLabelaryRenderer : IPrintRenderer
 {
     private const int MaxLabelaryPages = 50;
+    private const int MaxPngResponseBytes = 20 * 1024 * 1024;
+    private const int MaxErrorBodyBytes = 4096;
+    private const int MaxErrorBodyChars = 512;
+    private const int MaxImageDimension = 16_384;
+    private const int ReadChunkSize = 8192;
 
     private readonly HttpClient _httpClient;
     private readonly ISettingsStore _settingsStore;
@@ -55,25 +61,48 @@ public sealed partial class ZplLabelaryRenderer : IPrintRenderer
         ArgumentException.ThrowIfNullOrWhiteSpace(pageOutputDir);
 
         AppSettings settings = await _settingsStore.LoadAsync(cancellationToken).ConfigureAwait(false);
-        ZplDimensions dims = ZplDimensionEstimator.Estimate(rawPayload, job.RenderParameters, settings.DefaultZplDpmm);
-
-        string baseUrl = (string.IsNullOrWhiteSpace(settings.LabelaryBaseUrl)
+        string rawBaseUrl = string.IsNullOrWhiteSpace(settings.LabelaryBaseUrl)
             ? new AppSettings().LabelaryBaseUrl
-            : settings.LabelaryBaseUrl).TrimEnd('/');
+            : settings.LabelaryBaseUrl;
 
+        if (!TryValidateBaseUrl(rawBaseUrl, out string normalizedBaseUrl, out string? urlError))
+        {
+            return new RenderOutput(false, [], "LABELARY_INVALID_URL", urlError);
+        }
+
+        ZplDimensions dims = ZplDimensionEstimator.Estimate(rawPayload, job.RenderParameters, settings.DefaultZplDpmm);
         Directory.CreateDirectory(pageOutputDir);
         DeleteExistingPageFiles(pageOutputDir);
 
+        return await RenderPagesAsync(
+            job.Id,
+            normalizedBaseUrl,
+            dims,
+            rawPayload,
+            settings.LabelaryPageTimeout,
+            pageOutputDir,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<RenderOutput> RenderPagesAsync(
+        Guid jobId,
+        string normalizedBaseUrl,
+        ZplDimensions dims,
+        byte[] rawPayload,
+        TimeSpan pageTimeout,
+        string pageOutputDir,
+        CancellationToken cancellationToken)
+    {
         var renderedPages = new List<RenderedPage>();
         int totalPages = 1;
 
         for (int pageIndex = 0; pageIndex < totalPages; pageIndex++)
         {
-            string routeUrl = BuildPageUrl(baseUrl, dims, pageIndex);
+            string routeUrl = BuildPageUrl(normalizedBaseUrl, dims, pageIndex);
             PageFetchResult fetchResult = await FetchPageAsync(
                 routeUrl,
                 rawPayload,
-                settings.LabelaryPageTimeout,
+                pageTimeout,
                 cancellationToken).ConfigureAwait(false);
 
             if (!fetchResult.Success)
@@ -87,10 +116,12 @@ public sealed partial class ZplLabelaryRenderer : IPrintRenderer
             }
 
             RenderedPage? page = await TryWriteRenderedPageAsync(
-                job.Id,
+                jobId,
                 pageIndex,
                 pageOutputDir,
                 fetchResult.PngBytes,
+                fetchResult.Width,
+                fetchResult.Height,
                 cancellationToken).ConfigureAwait(false);
             if (page is null)
             {
@@ -107,11 +138,48 @@ public sealed partial class ZplLabelaryRenderer : IPrintRenderer
         return new RenderOutput(true, renderedPages);
     }
 
+    private static bool TryValidateBaseUrl(string rawBaseUrl, out string normalizedBaseUrl, out string? errorMessage)
+    {
+        if (!Uri.TryCreate(rawBaseUrl.Trim(), UriKind.Absolute, out Uri? baseUri)
+            || string.IsNullOrWhiteSpace(baseUri.Host))
+        {
+            normalizedBaseUrl = string.Empty;
+            errorMessage = "Labelary 服务地址必须是有效的绝对 URL。";
+            return false;
+        }
+
+        bool isHttps = string.Equals(baseUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        bool isLoopbackHttp = string.Equals(baseUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            && baseUri.IsLoopback;
+
+        if (!isHttps && !isLoopbackHttp)
+        {
+            normalizedBaseUrl = string.Empty;
+            errorMessage = "Labelary 服务地址仅允许 HTTPS，或本机回环地址的 HTTP。";
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(baseUri.UserInfo)
+            || !string.IsNullOrEmpty(baseUri.Query)
+            || !string.IsNullOrEmpty(baseUri.Fragment))
+        {
+            normalizedBaseUrl = string.Empty;
+            errorMessage = "Labelary 服务地址不允许包含凭据、查询参数或片段。";
+            return false;
+        }
+
+        normalizedBaseUrl = baseUri.AbsoluteUri.TrimEnd('/');
+        errorMessage = null;
+        return true;
+    }
+
     private static async Task<RenderedPage?> TryWriteRenderedPageAsync(
         Guid jobId,
         int pageIndex,
         string pageOutputDir,
         byte[] pngBytes,
+        int width,
+        int height,
         CancellationToken cancellationToken)
     {
         if (!Directory.Exists(pageOutputDir))
@@ -132,8 +200,7 @@ public sealed partial class ZplLabelaryRenderer : IPrintRenderer
             return null;
         }
 
-        SKImageInfo info = SKBitmap.DecodeBounds(pngBytes);
-        return new RenderedPage(jobId, pageIndex, outputPath, info.Width, info.Height);
+        return new RenderedPage(jobId, pageIndex, outputPath, width, height);
     }
 
     private async Task<PageFetchResult> FetchPageAsync(
@@ -153,28 +220,23 @@ public sealed partial class ZplLabelaryRenderer : IPrintRenderer
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/x-www-form-urlencoded");
 
             using HttpResponseMessage response = await _httpClient
-                .SendAsync(request, HttpCompletionOption.ResponseContentRead, linkedCts.Token)
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token)
                 .ConfigureAwait(false);
 
             if (!response.IsSuccessStatusCode)
             {
-                string body = await response.Content.ReadAsStringAsync(linkedCts.Token).ConfigureAwait(false);
-                int statusCode = (int)response.StatusCode;
-                string message = string.IsNullOrWhiteSpace(body)
-                    ? string.Create(CultureInfo.InvariantCulture, $"Labelary 服务返回 HTTP {statusCode}。")
-                    : string.Create(CultureInfo.InvariantCulture, $"Labelary 服务错误 (HTTP {statusCode})：{body.Trim()}");
-                return new PageFetchResult(false, [], null, string.Create(CultureInfo.InvariantCulture, $"LABELARY_HTTP_{statusCode}"), message);
+                return await BuildHttpErrorResultAsync(response, linkedCts.Token).ConfigureAwait(false);
             }
 
-            byte[] pngBytes = await response.Content.ReadAsByteArrayAsync(linkedCts.Token).ConfigureAwait(false);
-            int? totalCount = ParseTotalCount(response);
-            return new PageFetchResult(true, pngBytes, totalCount, null, null);
+            return await ReadAndValidateImageAsync(response, linkedCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
             return new PageFetchResult(
                 false,
                 [],
+                0,
+                0,
                 null,
                 "LABELARY_TIMEOUT",
                 string.Create(CultureInfo.InvariantCulture, $"Labelary 请求超时（超过 {pageTimeout.TotalSeconds:0.#} 秒）。"));
@@ -182,7 +244,126 @@ public sealed partial class ZplLabelaryRenderer : IPrintRenderer
         catch (HttpRequestException ex)
         {
             LogLabelaryHttpError(_logger, url, ex);
-            return new PageFetchResult(false, [], null, "LABELARY_HTTP_ERROR", ex.Message);
+            return new PageFetchResult(false, [], 0, 0, null, "LABELARY_HTTP_ERROR", ex.Message);
+        }
+    }
+
+    private static async Task<PageFetchResult> ReadAndValidateImageAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        if (response.Content.Headers.ContentLength is > MaxPngResponseBytes)
+        {
+            return CreateResponseTooLargeResult();
+        }
+
+        Stream responseStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using (responseStream.ConfigureAwait(false))
+        {
+            (byte[] pngBytes, bool truncated) = await ReadBoundedBytesAsync(
+                responseStream,
+                MaxPngResponseBytes,
+                cancellationToken).ConfigureAwait(false);
+
+            if (truncated)
+            {
+                return CreateResponseTooLargeResult();
+            }
+
+            SKImageInfo info = SKBitmap.DecodeBounds(pngBytes);
+            if (info.Width <= 0 || info.Height <= 0 || info.Width > MaxImageDimension || info.Height > MaxImageDimension)
+            {
+                return new PageFetchResult(
+                    false,
+                    [],
+                    0,
+                    0,
+                    null,
+                    "LABELARY_INVALID_IMAGE",
+                    string.Create(CultureInfo.InvariantCulture, $"Labelary 返回的图像无效或尺寸超出限制（{MaxImageDimension}px）。"));
+            }
+
+            int? totalCount = ParseTotalCount(response);
+            return new PageFetchResult(true, pngBytes, info.Width, info.Height, totalCount, null, null);
+        }
+    }
+
+    private static async Task<PageFetchResult> BuildHttpErrorResultAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        int statusCode = (int)response.StatusCode;
+        Stream errorStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using (errorStream.ConfigureAwait(false))
+        {
+            (byte[] bodyBytes, bool bytesTruncated) = await ReadBoundedBytesAsync(
+                errorStream,
+                MaxErrorBodyBytes,
+                cancellationToken).ConfigureAwait(false);
+
+            string body = Encoding.UTF8.GetString(bodyBytes).Trim();
+            if (body.Length > MaxErrorBodyChars)
+            {
+                int cutLength = char.IsHighSurrogate(body[MaxErrorBodyChars - 1])
+                    ? MaxErrorBodyChars - 1
+                    : MaxErrorBodyChars;
+                body = string.Concat(body.AsSpan(0, cutLength), "...");
+            }
+            else if (bytesTruncated && body.Length > 0)
+            {
+                body += "...";
+            }
+
+            string message = string.IsNullOrWhiteSpace(body)
+                ? string.Create(CultureInfo.InvariantCulture, $"Labelary 服务返回 HTTP {statusCode}。")
+                : string.Create(CultureInfo.InvariantCulture, $"Labelary 服务错误 (HTTP {statusCode})：{body}");
+            return new PageFetchResult(
+                false,
+                [],
+                0,
+                0,
+                null,
+                string.Create(CultureInfo.InvariantCulture, $"LABELARY_HTTP_{statusCode}"),
+                message);
+        }
+    }
+
+    private static PageFetchResult CreateResponseTooLargeResult()
+        => new(
+            false,
+            [],
+            0,
+            0,
+            null,
+            "LABELARY_RESPONSE_TOO_LARGE",
+            string.Create(CultureInfo.InvariantCulture, $"Labelary 响应体超过最大限制（{MaxPngResponseBytes} 字节）。"));
+
+    private static async Task<(byte[] Bytes, bool Truncated)> ReadBoundedBytesAsync(
+        Stream stream,
+        int maxBytes,
+        CancellationToken cancellationToken)
+    {
+        using var memory = new MemoryStream();
+        byte[] buffer = new byte[Math.Min(ReadChunkSize, maxBytes)];
+        int totalRead = 0;
+
+        while (true)
+        {
+            int remaining = maxBytes - totalRead;
+            int toRead = remaining == 0 ? 1 : Math.Min(buffer.Length, remaining);
+            int bytesRead = await stream.ReadAsync(buffer.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
+            if (bytesRead <= 0)
+            {
+                return (memory.ToArray(), false);
+            }
+
+            if (remaining == 0)
+            {
+                return (memory.ToArray(), true);
+            }
+
+            await memory.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
+            totalRead += bytesRead;
         }
     }
 
@@ -229,6 +410,8 @@ public sealed partial class ZplLabelaryRenderer : IPrintRenderer
     private sealed record PageFetchResult(
         bool Success,
         byte[] PngBytes,
+        int Width,
+        int Height,
         int? TotalCount,
         string? ErrorCode,
         string? ErrorMessage);

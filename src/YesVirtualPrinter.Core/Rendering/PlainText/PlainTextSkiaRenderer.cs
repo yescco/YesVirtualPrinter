@@ -12,6 +12,7 @@ public sealed class PlainTextSkiaRenderer : IPrintRenderer
 {
     private const int CanvasWidth = 780;
     private const int MinCanvasHeight = 120;
+    private const int MaxCanvasHeight = 32_768;
     private const float Padding = 20f;
     private const float FontSize = 18f;
     private const float LineHeight = 24f;
@@ -40,11 +41,13 @@ public sealed class PlainTextSkiaRenderer : IPrintRenderer
             .Replace("\t", "    ", StringComparison.Ordinal);
 
         float maxContentWidth = CanvasWidth - (Padding * 2f);
-        List<string> wrappedLines = WrapLines(text, maxContentWidth);
+        int maxLines = Math.Max(1, (int)Math.Floor((MaxCanvasHeight - (Padding * 2f)) / LineHeight));
+        List<string> wrappedLines = WrapLines(text, maxContentWidth, maxLines);
 
-        int totalHeight = Math.Max(
+        int totalHeight = Math.Clamp(
+            (int)Math.Ceiling((Padding * 2f) + (wrappedLines.Count * LineHeight)),
             MinCanvasHeight,
-            (int)Math.Ceiling((Padding * 2f) + (wrappedLines.Count * LineHeight)));
+            MaxCanvasHeight);
 
         Directory.CreateDirectory(pageOutputDir);
         string outputPath = Path.Combine(pageOutputDir, "page_0001.png");
@@ -57,6 +60,11 @@ public sealed class PlainTextSkiaRenderer : IPrintRenderer
         foreach (string line in wrappedLines)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (baselineY > totalHeight)
+            {
+                break;
+            }
+
             if (!string.IsNullOrEmpty(line))
             {
                 FontFallbackProvider.DrawText(
@@ -79,13 +87,18 @@ public sealed class PlainTextSkiaRenderer : IPrintRenderer
         return new RenderOutput(true, [page]);
     }
 
-    private static List<string> WrapLines(string text, float maxContentWidth)
+    private static List<string> WrapLines(string text, float maxContentWidth, int maxLines)
     {
         var result = new List<string>();
-        string[] rawLines = text.Split('\n');
+        string[] rawLines = text.Split('\n', maxLines + 1);
 
         foreach (string rawLine in rawLines)
         {
+            if (result.Count >= maxLines)
+            {
+                break;
+            }
+
             if (string.IsNullOrEmpty(rawLine))
             {
                 result.Add(string.Empty);
@@ -101,12 +114,16 @@ public sealed class PlainTextSkiaRenderer : IPrintRenderer
                 {
                     result.Add(current.ToString());
                     current.Clear();
+                    if (result.Count >= maxLines)
+                    {
+                        break;
+                    }
                 }
 
                 current.Append(next);
             }
 
-            if (current.Length > 0)
+            if (result.Count < maxLines && current.Length > 0)
             {
                 result.Add(current.ToString());
             }

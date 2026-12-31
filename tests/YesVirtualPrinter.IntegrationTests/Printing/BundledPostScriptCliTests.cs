@@ -62,8 +62,10 @@ public sealed class BundledPostScriptCliTests
         logGuard.AssertClean();
     }
 
-    [Fact]
-    public async Task AppCli_RenderPs_WithUnsafeNoSaferSwitch_FailsNonZeroWithErrorAndWritesNoPages()
+    [Theory]
+    [InlineData("-dNOSAFER")]
+    [InlineData("--permit-file-all=*")]
+    public async Task AppCli_RenderPs_WithUnsafeSwitch_FailsNonZeroWithErrorAndWritesNoPages(string unsafeSwitch)
     {
         using var tempDir = new TempDirectoryScope("cli-render-ps-unsafe");
         using var logGuard = new FakeLogGuard();
@@ -77,7 +79,7 @@ public sealed class BundledPostScriptCliTests
         string[] args =
         [
             "--render-ps",
-            "-dNOSAFER",
+            unsafeSwitch,
             "-dBATCH",
             "-dNOPAUSE",
             "-sDEVICE=png16m",

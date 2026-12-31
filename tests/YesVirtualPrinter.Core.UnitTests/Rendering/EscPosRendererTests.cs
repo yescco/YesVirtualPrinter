@@ -129,6 +129,30 @@ public sealed class EscPosRendererTests
         CountNonWhitePixels(bitmap, 0, bitmap.Height).ShouldBeGreaterThan(0);
     }
 
+    [Fact]
+    public async Task EscPosSkiaRenderer_VeryTallInput_CapsCanvasHeightAt32768()
+    {
+        string lines = string.Concat(Enumerable.Repeat("A\n", 1500));
+        byte[] payload = [0x1B, 0x40, .. System.Text.Encoding.ASCII.GetBytes(lines)];
+        var renderer = new EscPosSkiaRenderer();
+        using var tempDir = new TempDirectoryScope("escpos-height-cap");
+
+        RenderOutput output = await renderer.RenderAsync(
+            CreateJob(paperWidthMm: 80, encodingName: "UTF-8", payload.Length),
+            payload,
+            tempDir.DirectoryPath,
+            TestContext.Current.CancellationToken);
+
+        output.Success.ShouldBeTrue(output.ErrorMessage);
+        output.Pages.Count.ShouldBe(1);
+        output.Pages[0].PixelHeight.ShouldBeLessThanOrEqualTo(32_768);
+        output.Pages[0].PixelHeight.ShouldBeGreaterThan(30_000);
+
+        using SKBitmap? bitmap = SKBitmap.Decode(output.Pages[0].ImagePath);
+        bitmap.ShouldNotBeNull();
+        bitmap.Height.ShouldBe(output.Pages[0].PixelHeight);
+    }
+
     private static PrintJob CreateJob(int paperWidthMm, string encodingName, int payloadLength) => new()
     {
         Id = Guid.NewGuid(),

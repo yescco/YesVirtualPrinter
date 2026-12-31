@@ -134,21 +134,21 @@ public sealed partial class WindowsSpoolerAdminService : IWindowsSpoolerAdminSer
                 RegistrationState: PrinterRegistrationState.ProtectedPrintModeBlocked);
         }
 
-        string escapedPrinter = EscapeSingleQuotes(printerName);
-        string escapedPort = EscapeSingleQuotes(portName);
-        string escapedDriver = EscapeSingleQuotes(V3PostScriptDriverName);
         string portStr = port.ToString(CultureInfo.InvariantCulture);
 
         string script = string.Create(
             CultureInfo.InvariantCulture,
             $"$ErrorActionPreference = 'Stop'; " +
-            $"if (-not (Get-PrinterDriver -Name '{escapedDriver}' -ErrorAction SilentlyContinue)) {{ Add-PrinterDriver -Name '{escapedDriver}' }}; " +
-            $"$existingPort = Get-PrinterPort -Name '{escapedPort}' -ErrorAction SilentlyContinue; " +
-            $"if ($null -eq $existingPort) {{ Add-PrinterPort -Name '{escapedPort}' -PrinterHostAddress '127.0.0.1' -PortNumber {portStr} }}; " +
-            $"$existingPrinter = Get-Printer -Name '{escapedPrinter}' -ErrorAction SilentlyContinue; " +
-            $"if ($null -ne $existingPrinter) {{ Set-Printer -Name '{escapedPrinter}' -DriverName '{escapedDriver}' -PortName '{escapedPort}' }} else {{ Add-Printer -Name '{escapedPrinter}' -DriverName '{escapedDriver}' -PortName '{escapedPort}' }}");
+            $"$printerName = $env:YVP_PRINTER_NAME; " +
+            $"$portName = $env:YVP_PORT_NAME; " +
+            $"$driverName = $env:YVP_DRIVER_NAME; " +
+            $"if (-not (Get-PrinterDriver -Name $driverName -ErrorAction SilentlyContinue)) {{ Add-PrinterDriver -Name $driverName }}; " +
+            $"$existingPort = Get-PrinterPort -Name $portName -ErrorAction SilentlyContinue; " +
+            $"if ($null -eq $existingPort) {{ Add-PrinterPort -Name $portName -PrinterHostAddress '127.0.0.1' -PortNumber {portStr} }}; " +
+            $"$existingPrinter = Get-Printer -Name $printerName -ErrorAction SilentlyContinue; " +
+            $"if ($null -ne $existingPrinter) {{ Set-Printer -Name $printerName -DriverName $driverName -PortName $portName }} else {{ Add-Printer -Name $printerName -DriverName $driverName -PortName $portName }}");
 
-        ProcessRunResult result = await RunPowerShellAsync(script, cancellationToken).ConfigureAwait(false);
+        ProcessRunResult result = await RunPowerShellAsync(script, printerName, portName, cancellationToken).ConfigureAwait(false);
         if (result.ExitCode == 0 && !result.TimedOut)
         {
             return CreateRegisteredResult(printerName, portStr);
@@ -163,6 +163,7 @@ public sealed partial class WindowsSpoolerAdminService : IWindowsSpoolerAdminSer
 
         return await TryRegisterWithDriverStoreFallbackAsync(
             printerName,
+            portName,
             portStr,
             script,
             primaryFailure,
@@ -175,9 +176,9 @@ public sealed partial class WindowsSpoolerAdminService : IWindowsSpoolerAdminSer
         AdminTaskCommandBuilder.ValidatePrinterName(printerName);
         string portName = AdminTaskCommandBuilder.GetPortName(port);
 
-        string script = BuildUnregisterScript(printerName, portName);
+        string script = BuildUnregisterScript();
 
-        ProcessRunResult result = await RunPowerShellAsync(script, cancellationToken).ConfigureAwait(false);
+        ProcessRunResult result = await RunPowerShellAsync(script, printerName, portName, cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != 0 || result.TimedOut)
         {
             string message = ResolveFailureMessage(result, "打印机注销失败。");
@@ -213,15 +214,12 @@ public sealed partial class WindowsSpoolerAdminService : IWindowsSpoolerAdminSer
         }
     }
 
-    private static string BuildUnregisterScript(string printerName, string portName)
+    private static string BuildUnregisterScript()
     {
-        string escapedPrinter = EscapeSingleQuotes(printerName);
-        string escapedPort = EscapeSingleQuotes(portName);
-
         return
             "$ErrorActionPreference = 'Stop'; " +
-            $"$printerName = '{escapedPrinter}'; " +
-            $"$portName = '{escapedPort}'; " +
+            "$printerName = $env:YVP_PRINTER_NAME; " +
+            "$portName = $env:YVP_PORT_NAME; " +
             "$targetPrinter = Get-Printer -Name $printerName -ErrorAction SilentlyContinue; " +
             "if ($null -ne $targetPrinter) { " +
                 "try { Get-PrintJob -PrinterName $printerName -ErrorAction SilentlyContinue | Remove-PrintJob -Confirm:$false -ErrorAction SilentlyContinue } catch { }; " +
@@ -295,6 +293,7 @@ public sealed partial class WindowsSpoolerAdminService : IWindowsSpoolerAdminSer
 
     private async Task<AdminTaskResult> TryRegisterWithDriverStoreFallbackAsync(
         string printerName,
+        string portName,
         string portStr,
         string registerScript,
         string primaryFailure,
@@ -329,7 +328,7 @@ public sealed partial class WindowsSpoolerAdminService : IWindowsSpoolerAdminSer
             LogDriverStoreStageWarning(_logger, "rundll32.exe", infPath, rundllResult.ExitCode, ResolveFailureMessage(rundllResult, "printui.dll driver installation returned a non-zero exit code."));
         }
 
-        ProcessRunResult retryResult = await RunPowerShellAsync(registerScript, cancellationToken).ConfigureAwait(false);
+        ProcessRunResult retryResult = await RunPowerShellAsync(registerScript, printerName, portName, cancellationToken).ConfigureAwait(false);
         if (retryResult.ExitCode == 0 && !retryResult.TimedOut)
         {
             return CreateRegisteredResult(printerName, portStr);
@@ -378,12 +377,24 @@ public sealed partial class WindowsSpoolerAdminService : IWindowsSpoolerAdminSer
         return Path.Combine(windir, "System32", "DriverStore", "FileRepository");
     }
 
-    private Task<ProcessRunResult> RunPowerShellAsync(string script, CancellationToken cancellationToken)
+    private Task<ProcessRunResult> RunPowerShellAsync(
+        string script,
+        string printerName,
+        string portName,
+        CancellationToken cancellationToken)
     {
+        var environmentVariables = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["YVP_PRINTER_NAME"] = printerName,
+            ["YVP_PORT_NAME"] = portName,
+            ["YVP_DRIVER_NAME"] = V3PostScriptDriverName,
+        };
+
         var request = new ProcessRunRequest(
             "powershell.exe",
             ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-            SpoolerCommandTimeout);
+            SpoolerCommandTimeout,
+            EnvironmentVariables: environmentVariables);
         return _processRunner.RunAsync(request, cancellationToken);
     }
 
@@ -480,9 +491,6 @@ public sealed partial class WindowsSpoolerAdminService : IWindowsSpoolerAdminSer
 
         return string.IsNullOrWhiteSpace(result.LaunchError) ? fallback : result.LaunchError;
     }
-
-    private static string EscapeSingleQuotes(string value)
-        => value.Replace("'", "''", StringComparison.Ordinal);
 
     [LoggerMessage(EventId = 40, Level = LogLevel.Warning, Message = "Spooler operation {Operation} failed for printer {PrinterName}: {Reason}")]
     private static partial void LogSpoolerOperationFailed(ILogger logger, string operation, string printerName, string reason);

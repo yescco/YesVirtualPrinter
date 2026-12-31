@@ -149,6 +149,18 @@ public sealed class GhostscriptCommandBuilderTests
     [InlineData("-dDELAYSAFER=1")]
     [InlineData("-dSAFER=false")]
     [InlineData("-dSAFER=0")]
+    [InlineData("--permit-file-all=*")]
+    [InlineData("--permit-file-read=*")]
+    [InlineData("--permit-file-write=*")]
+    [InlineData("-c")]
+    [InlineData("-P")]
+    [InlineData("-I")]
+    [InlineData("-dBATCH=false")]
+    [InlineData("-sDEVICE=pdfwrite")]
+    [InlineData("-r71")]
+    [InlineData("-r601")]
+    [InlineData("-r9999")]
+    [InlineData("-rabc")]
     public void MOD_PIPE_001_6_ValidateAndNormalizeRenderPsArguments_WhenUnsafeSwitchProvided_ThrowsArgumentException(string unsafeSwitch)
     {
         string[] args =
@@ -162,6 +174,76 @@ public sealed class GhostscriptCommandBuilderTests
         ];
 
         Should.Throw<ArgumentException>(() => GhostscriptCommandBuilder.ValidateAndNormalizeRenderPsArguments(args));
+    }
+
+    [Theory]
+    [InlineData("-sOutputFile=%pipe%cmd")]
+    [InlineData("-sOutputFile=%stdout%")]
+    [InlineData("-sOutputFile=%stderr%")]
+    [InlineData(@"-sOutputFile=\\server\share\page_%04d.png")]
+    [InlineData(@"-sOutputFile=C:\jobs\..\evil\page_%04d.png")]
+    [InlineData(@"-sOutputFile=C:\jobs\page_%04d.txt")]
+    [InlineData(@"-sOutputFile=C:\jobs\page_%s.png")]
+    [InlineData("-sOutputFile=C:\\jobs\\page_\n%04d.png")]
+    public void MOD_PIPE_001_6b_ValidateAndNormalizeRenderPsArguments_WhenOutputFileUnsafeOrInvalid_ThrowsArgumentException(string outputSwitch)
+    {
+        string[] args =
+        [
+            "-dSAFER",
+            "-dBATCH",
+            "-dNOPAUSE",
+            "-sDEVICE=png16m",
+            outputSwitch,
+            @"C:\jobs\raw.prn",
+        ];
+
+        Should.Throw<ArgumentException>(() => GhostscriptCommandBuilder.ValidateAndNormalizeRenderPsArguments(args));
+    }
+
+    [Theory]
+    [InlineData("%pipe%cmd")]
+    [InlineData("  %stdin%")]
+    [InlineData("C:\\jobs\\raw\n.prn")]
+    public void MOD_PIPE_001_6c_ValidateAndNormalizeRenderPsArguments_WhenInputPathUnsafe_ThrowsArgumentException(string inputPath)
+    {
+        string[] args =
+        [
+            "-dSAFER",
+            "-dBATCH",
+            "-dNOPAUSE",
+            "-sDEVICE=png16m",
+            @"-sOutputFile=C:\jobs\page_%04d.png",
+            inputPath,
+        ];
+
+        Should.Throw<ArgumentException>(() => GhostscriptCommandBuilder.ValidateAndNormalizeRenderPsArguments(args));
+    }
+
+    [Fact]
+    public void MOD_PIPE_001_6d_ValidateAndNormalizeRenderPsArguments_DeduplicatesAllowedSwitchesAndRejectsDuplicateDpi()
+    {
+        RenderPsArguments parsed = GhostscriptCommandBuilder.ValidateAndNormalizeRenderPsArguments(
+        [
+            "-dSAFER",
+            "-dSAFER",
+            "-dQUIET",
+            "-dQUIET",
+            "-r0150",
+            @"-sOutputFile=C:\jobs\page_%04d.PNG",
+            @"C:\jobs\raw.prn",
+        ]);
+
+        parsed.GhostscriptSwitches.Count(static s => string.Equals(s, "-dSAFER", StringComparison.Ordinal)).ShouldBe(1);
+        parsed.GhostscriptSwitches.Count(static s => string.Equals(s, "-dQUIET", StringComparison.Ordinal)).ShouldBe(1);
+        parsed.GhostscriptSwitches.ShouldContain(static s => string.Equals(s, "-r150", StringComparison.Ordinal));
+
+        Should.Throw<ArgumentException>(() => GhostscriptCommandBuilder.ValidateAndNormalizeRenderPsArguments(
+        [
+            "-r150",
+            "-r300",
+            @"-sOutputFile=C:\jobs\page_%04d.png",
+            @"C:\jobs\raw.prn",
+        ]));
     }
 
     [Theory]

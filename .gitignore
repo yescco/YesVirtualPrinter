@@ -29,3 +29,21 @@ coverage/
 *.prn
 *.png
 !docs/**/*.png
+
+# Secrets, certificates, keys & local databases
+.env
+.env.*
+*.pfx
+*.p12
+*.snk
+*.key
+*.pem
+*.cer
+*.crt
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.local.json

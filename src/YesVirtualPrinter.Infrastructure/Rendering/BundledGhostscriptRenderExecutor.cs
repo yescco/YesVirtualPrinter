@@ -44,9 +44,21 @@ public static partial class BundledGhostscriptRenderExecutor
             return 1;
         }
 
+        if (IsUncPath(parsed.OutputPattern))
+        {
+            WriteErrorLine(standardError, $"UNC output paths are not permitted: '{parsed.OutputPattern}'.");
+            return 1;
+        }
+
         string? outputDirectory = Path.GetDirectoryName(parsed.OutputPattern);
         if (!string.IsNullOrWhiteSpace(outputDirectory))
         {
+            if (IsUncPath(outputDirectory))
+            {
+                WriteErrorLine(standardError, $"UNC output paths are not permitted: '{parsed.OutputPattern}'.");
+                return 1;
+            }
+
             Directory.CreateDirectory(outputDirectory);
         }
 
@@ -181,6 +193,10 @@ public static partial class BundledGhostscriptRenderExecutor
         string wildcardPattern = PrintfDigitsRegex().Replace(fileNamePattern, "*");
         return Directory.EnumerateFiles(searchDirectory, wildcardPattern, SearchOption.TopDirectoryOnly).Any();
     }
+
+    private static bool IsUncPath(string path)
+        => path.StartsWith(@"\\", StringComparison.Ordinal)
+           || path.StartsWith("//", StringComparison.Ordinal);
 
     [GeneratedRegex(@"%\d*d", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 500)]
     private static partial Regex PrintfDigitsRegex();

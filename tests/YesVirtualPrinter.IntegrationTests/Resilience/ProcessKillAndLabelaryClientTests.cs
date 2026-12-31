@@ -1,5 +1,9 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Shouldly;
@@ -8,6 +12,7 @@ using Xunit;
 using YesVirtualPrinter.Core.Abstractions;
 using YesVirtualPrinter.Core.Models;
 using YesVirtualPrinter.Core.Protocol;
+using YesVirtualPrinter.Infrastructure;
 using YesVirtualPrinter.Infrastructure.Rendering;
 using YesVirtualPrinter.Infrastructure.Windows;
 using YesVirtualPrinter.IntegrationTests.Harness;
@@ -241,6 +246,223 @@ public sealed class ProcessKillAndLabelaryClientTests
     }
 
     [Fact]
+    public async Task ZplLabelaryRenderer_DefaultHttpsAndBaseUrlValidation_RejectsUnsafeUrls()
+    {
+        new AppSettings().LabelaryBaseUrl.ShouldBe("https://api.labelary.com");
+
+        using var tempDir = new TempDirectoryScope("zpl-labelary-url");
+        using var logGuard = new FakeLogGuard();
+        byte[] payload = PrintPayloadSamples.CreateZplStandard();
+        int requestsSent = 0;
+
+        using var handler = new DelegateHttpMessageHandler((_, _) =>
+        {
+            requestsSent++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+        using var httpClient = new HttpClient(handler);
+
+        string[] invalidUrls =
+        [
+            "http://api.labelary.com",
+            "file:///etc/passwd",
+            "https://user:pass@api.labelary.com",
+            "https://api.labelary.com?foo=bar",
+            "https://api.labelary.com#frag",
+            "not-a-url",
+        ];
+
+        foreach (string invalidUrl in invalidUrls)
+        {
+            var renderer = new ZplLabelaryRenderer(
+                httpClient,
+                new StubSettingsStore(new AppSettings { LabelaryBaseUrl = invalidUrl }),
+                LoggerFactoryExtensions.CreateLogger<ZplLabelaryRenderer>(logGuard));
+
+            RenderOutput output = await renderer.RenderAsync(
+                CreateJob(DetectedProtocol.Zpl, payload.Length),
+                payload,
+                tempDir.GetPath("out"),
+                TestContext.Current.CancellationToken);
+
+            output.Success.ShouldBeFalse(invalidUrl);
+            output.ErrorCode.ShouldBe("LABELARY_INVALID_URL", invalidUrl);
+        }
+
+        requestsSent.ShouldBe(0);
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task InfrastructureHttpClient_DoesNotFollowRedirectsFromLabelary()
+    {
+        using var tempDir = new TempDirectoryScope("zpl-labelary-redirect");
+        using var logGuard = new FakeLogGuard();
+        byte[] payload = PrintPayloadSamples.CreateZplStandard();
+
+        using var tcpListener = new TcpListener(IPAddress.Loopback, 0);
+        tcpListener.Start();
+        int port = ((IPEndPoint)tcpListener.LocalEndpoint).Port;
+        int acceptCount = 0;
+
+        using var serverCts = new CancellationTokenSource();
+        Task serverTask = RunSingleRedirectLoopAsync(tcpListener, port, () => Interlocked.Increment(ref acceptCount), serverCts.Token);
+
+        var services = new ServiceCollection();
+        services.AddYesVirtualPrinterInfrastructure(tempDir.GetPath("data"));
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        HttpClient diHttpClient = provider.GetRequiredService<HttpClient>();
+
+        var renderer = new ZplLabelaryRenderer(
+            diHttpClient,
+            new StubSettingsStore(new AppSettings { LabelaryBaseUrl = string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port}") }),
+            LoggerFactoryExtensions.CreateLogger<ZplLabelaryRenderer>(logGuard));
+
+        RenderOutput output = await renderer.RenderAsync(
+            CreateJob(DetectedProtocol.Zpl, payload.Length),
+            payload,
+            tempDir.GetPath("out"),
+            TestContext.Current.CancellationToken);
+
+        await serverCts.CancelAsync();
+        tcpListener.Stop();
+        await serverTask;
+
+        output.Success.ShouldBeFalse();
+        output.ErrorCode.ShouldBe("LABELARY_HTTP_302");
+        Volatile.Read(ref acceptCount).ShouldBe(1);
+        logGuard.AssertClean();
+    }
+
+    private static async Task RunSingleRedirectLoopAsync(
+        TcpListener tcpListener,
+        int port,
+        Action onAccepted,
+        CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            TcpClient client;
+            try
+            {
+                client = await tcpListener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+            {
+                break;
+            }
+
+            using (client)
+            {
+                onAccepted();
+                NetworkStream stream = client.GetStream();
+                await using (stream.ConfigureAwait(false))
+                {
+                    byte[] buffer = new byte[4096];
+                    _ = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
+                    string response = string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/redirect-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(response), ct).ConfigureAwait(false);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task ZplLabelaryRenderer_OversizedResponse_IsRejected()
+    {
+        using var tempDir = new TempDirectoryScope("zpl-labelary-oversized");
+        using var logGuard = new FakeLogGuard();
+        byte[] payload = PrintPayloadSamples.CreateZplStandard();
+
+        using var handler = new DelegateHttpMessageHandler((_, _) =>
+        {
+            var content = new StreamContent(new RepeatedZeroStream((20 * 1024 * 1024) + 1));
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        });
+        using var httpClient = new HttpClient(handler);
+        var renderer = new ZplLabelaryRenderer(
+            httpClient,
+            new StubSettingsStore(new AppSettings { LabelaryBaseUrl = "https://labelary.test" }),
+            LoggerFactoryExtensions.CreateLogger<ZplLabelaryRenderer>(logGuard));
+
+        RenderOutput output = await renderer.RenderAsync(
+            CreateJob(DetectedProtocol.Zpl, payload.Length),
+            payload,
+            tempDir.GetPath("oversized"),
+            TestContext.Current.CancellationToken);
+
+        output.Success.ShouldBeFalse();
+        output.ErrorCode.ShouldBe("LABELARY_RESPONSE_TOO_LARGE");
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task ZplLabelaryRenderer_InvalidImage_IsRejectedBeforeDiskWrite()
+    {
+        using var tempDir = new TempDirectoryScope("zpl-labelary-invalid-img");
+        using var logGuard = new FakeLogGuard();
+        byte[] payload = PrintPayloadSamples.CreateZplStandard();
+
+        using var handler = new DelegateHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([1, 2, 3, 4]),
+            }));
+        using var httpClient = new HttpClient(handler);
+        string invalidDir = tempDir.GetPath("invalid-img");
+        var renderer = new ZplLabelaryRenderer(
+            httpClient,
+            new StubSettingsStore(new AppSettings { LabelaryBaseUrl = "https://labelary.test" }),
+            LoggerFactoryExtensions.CreateLogger<ZplLabelaryRenderer>(logGuard));
+
+        RenderOutput output = await renderer.RenderAsync(
+            CreateJob(DetectedProtocol.Zpl, payload.Length),
+            payload,
+            invalidDir,
+            TestContext.Current.CancellationToken);
+
+        output.Success.ShouldBeFalse();
+        output.ErrorCode.ShouldBe("LABELARY_INVALID_IMAGE");
+        Directory.EnumerateFiles(invalidDir, "page_*.png").ShouldBeEmpty();
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task ZplLabelaryRenderer_LongErrorBody_IsTruncated()
+    {
+        using var tempDir = new TempDirectoryScope("zpl-labelary-long-err");
+        using var logGuard = new FakeLogGuard();
+        byte[] payload = PrintPayloadSamples.CreateZplStandard();
+
+        using var handler = new DelegateHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)
+            {
+                Content = new StringContent(new string('X', 5000)),
+            }));
+        using var httpClient = new HttpClient(handler);
+        var renderer = new ZplLabelaryRenderer(
+            httpClient,
+            new StubSettingsStore(new AppSettings { LabelaryBaseUrl = "https://labelary.test" }),
+            LoggerFactoryExtensions.CreateLogger<ZplLabelaryRenderer>(logGuard));
+
+        RenderOutput output = await renderer.RenderAsync(
+            CreateJob(DetectedProtocol.Zpl, payload.Length),
+            payload,
+            tempDir.GetPath("long-err"),
+            TestContext.Current.CancellationToken);
+
+        output.Success.ShouldBeFalse();
+        output.ErrorCode.ShouldBe("LABELARY_HTTP_500");
+        output.ErrorMessage.ShouldNotBeNull();
+        output.ErrorMessage.ShouldEndWith("...");
+        output.ErrorMessage.Length.ShouldBeLessThan(600);
+        logGuard.AssertClean();
+    }
+
+    [Fact]
     public async Task UacPrinterManager_HandlesResultFileLifecycleWppAndElevationCancelled()
     {
         using var logGuard = new FakeLogGuard();
@@ -354,6 +576,61 @@ public sealed class ProcessKillAndLabelaryClientTests
             => throw new NotSupportedException();
 
         public Task<AdminTaskResult> UnregisterAsync(string printerName, int port, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class DelegateHttpMessageHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+            => handler(request, cancellationToken);
+    }
+
+    private sealed class RepeatedZeroStream(long totalLength) : Stream
+    {
+        private long _position;
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => totalLength;
+
+        public override long Position
+        {
+            get => _position;
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            long remaining = totalLength - _position;
+            if (remaining <= 0)
+            {
+                return 0;
+            }
+
+            int toCopy = (int)Math.Min(count, remaining);
+            Array.Clear(buffer, offset, toCopy);
+            _position += toCopy;
+            return toCopy;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin)
+            => throw new NotSupportedException();
+
+        public override void SetLength(long value)
+            => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
             => throw new NotSupportedException();
     }
 }

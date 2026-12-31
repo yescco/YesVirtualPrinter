@@ -32,7 +32,7 @@ flowchart LR
     P -->|1. Persist First| S[(SQLite + raw.prn<br/>100-Job FIFO)]
     P -->|2. Sniff & Dispatch| SN{ProtocolSniffer}
     SN -->|PostScript| GS[Bundled gsdll64.dll / gswin64c<br/>--render-ps -dSAFER · 30s Tree-Kill]
-    SN -->|Zpl| LB[Labelary HTTP API<br/>15s/Page]
+    SN -->|Zpl| LB[Labelary HTTPS API<br/>15s/Page]
     SN -->|EscPos / Cpcl / PlainText| SK[Offline SkiaSharp + ZXing]
     GS & LB & SK -->|PNG Pages| S
     S --> UI[Avalonia 12 Workbench<br/>Preview · Hex/Text · Re-Render · Export]
@@ -88,7 +88,7 @@ flowchart TB
 | Priority | Protocol | Detection Rules | Renderer & Mechanism |
 | :---: | :--- | :--- | :--- |
 | 1 | `PostScript` | Skips BOM / `CTRL-D` / ASCII whitespace / UEL (`ESC%-12345X`) & `@PJL` headers; matches `@PJL ENTER LANGUAGE=POSTSCRIPT` or `%!PS`. | `PostScriptGhostscriptRenderer` — resolves via `GhostscriptPathLocator` (explicit `gswin64c.exe` > bundled `Ghostscript.NativeAssets` `gsdll64.dll` > system `PATH` / `Program Files` / `Scoop`). Bundled rendering spawns `YesVirtualPrinter.App.exe --render-ps ...` (`BundledGhostscriptRenderExecutor` + `Ghostscript.NET`, prepending `argv[0]` `-gs` token so `gsapi_init_with_args` preserves `-dSAFER`), keeping `INV-05` process isolation, 30s tree-kill, and concurrency 2. |
-| 2 | `Zpl` | Skips BOM / whitespace / `@PJL`; matches leading `^XA`, `~DG`, `~DY`, or `^XA ... ^XZ` command pair. | `ZplLabelaryRenderer` — estimates physical size from `^PW`/`^LL` (fallback `4x6 in @ 8dpmm`), fetches pages via configurable Labelary HTTP API (`X-Total-Count`). |
+| 2 | `Zpl` | Skips BOM / whitespace / `@PJL`; matches leading `^XA`, `~DG`, `~DY`, or `^XA ... ^XZ` command pair. | `ZplLabelaryRenderer` — estimates physical size from `^PW`/`^LL` (fallback `4x6 in @ 8dpmm`), fetches pages via configurable Labelary API (HTTPS default: `https://api.labelary.com`, `X-Total-Count`). |
 | 3 | `Cpcl` | Skips BOM / CRLF; first line matches `^!\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+` (5 integer header tokens). | `CpclSkiaRenderer` — offline byte-stream parser (safe for binary `CG` images containing `0x0A`) + SkiaSharp & ZXing.Net. |
 | 4 | `EscPos` | Matches valid ESC/POS command sequences (`ESC @`, `ESC a`, `ESC E`, `ESC !`, `ESC -`, `ESC *`, `GS !`, `GS V`, `GS v 0`, `GS k`, `GS ( k`, `GS B`). Isolated `0x1B` bytes without valid commands do not match. | `EscPosSkiaRenderer` — offline parser + SkiaSharp & ZXing.Net (`80mm`/`58mm`, `GB18030`/`UTF-8`). |
 | 5 | `PlainText` | Deterministic fallback for any valid non-empty payload matching none of the above. | `PlainTextSkiaRenderer` — monospace `GB18030`/`UTF-8` rendering paired with full Hex/Text inspection. |
@@ -112,4 +112,4 @@ flowchart TB
 
 - **Self-Contained `win-x64` + ReadyToRun Multi-File Publish**: `scripts/build-msi.ps1` publishes `YesVirtualPrinter.App` (`-c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:PublishSingleFile=false`), placing `.NET 10` (`coreclr.dll`), SkiaSharp (`libSkiaSharp.dll`), SQLite (`e_sqlite3.dll`), bundled Ghostscript (`gsdll64.dll`), and `THIRD_PARTY_NOTICES.md` alongside `YesVirtualPrinter.App.exe`.
 - **WiX v6 Installer (`installer/YesVirtualPrinter.Installer/Package.wxs`)**: Builds `.artifacts/YesVirtualPrinter-<Version>-win-x64.msi` (`Scope="perMachine"`, `WixUI_InstallDir`, Start Menu + Desktop shortcuts, and `License.rtf` noting bundled Ghostscript AGPLv3 and `THIRD_PARTY_NOTICES.md`).
-- **Upgrade & Uninstall Semantics**: Install deploys application binaries only (no automatic printer registration). `MajorUpgrade` preserves existing Windows printer registrations and `%LocalAppData%\YesVirtualPrinter` data across upgrades. On full uninstall (`REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`), `YVP_USER_DATA_DIR` captures `[LocalAppDataFolder]YesVirtualPrinter` in user context and runs deferred elevated `CleanupOnUninstall` (`--admin-task cleanup-uninstall --data-dir "[YVP_USER_DATA_DIR]"`) before `RemoveFiles` to unregister the printer/port best-effort and remove user data.
+- **Upgrade & Uninstall Semantics**: Install deploys application binaries only (no automatic printer registration). `MajorUpgrade` preserves existing Windows printer registrations and `%LocalAppData%\YesVirtualPrinter` data across upgrades. On full uninstall (`REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`), the private non-overridable property `yvp_user_data_dir` unconditionally captures `[LocalAppDataFolder]YesVirtualPrinter` in user context after `CostFinalize` and runs deferred elevated `CleanupOnUninstall` (`--admin-task cleanup-uninstall --data-dir "[yvp_user_data_dir]"`) before `RemoveFiles` to unregister the printer/port best-effort and remove user data.

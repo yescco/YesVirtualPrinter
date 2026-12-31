@@ -44,7 +44,7 @@ public sealed class ReRenderPanelViewModel : ObservableObject
     }
 
     /// <summary>Raised when the user submits valid updated <see cref="RenderParameters"/>.</summary>
-    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract per Phase D0 specification.")]
+    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract for MVVM command delegation.")]
     public event Func<RenderParameters, Task>? ReRenderRequested;
 
     /// <summary>Gets the active job protocol.</summary>

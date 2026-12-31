@@ -62,17 +62,14 @@
                     On="uninstall" />
     </Component>
 
-    <Property Id="YVP_USER_DATA_DIR" Secure="yes" />
-
-    <SetProperty Id="YVP_USER_DATA_DIR"
+    <SetProperty Id="yvp_user_data_dir"
                  Value="[LocalAppDataFolder]YesVirtualPrinter"
                  After="CostFinalize"
-                 Sequence="both"
-                 Condition="NOT YVP_USER_DATA_DIR" />
+                 Sequence="execute" />
 
     <CustomAction Id="CleanupOnUninstall"
                   FileRef="YesVirtualPrinterAppExe"
-                  ExeCommand="--admin-task cleanup-uninstall --data-dir &quot;[YVP_USER_DATA_DIR]&quot;"
+                  ExeCommand="--admin-task cleanup-uninstall --data-dir &quot;[yvp_user_data_dir]&quot;"
                   Execute="deferred"
                   Impersonate="no"
                   Return="ignore" />
@@ -88,6 +85,7 @@
       <ComponentRef Id="ShortcutsComponent" />
       <Files Directory="INSTALLFOLDER" Include="$(var.PublishDir)\**">
         <Exclude Files="$(var.PublishDir)\YesVirtualPrinter.App.exe" />
+        <Exclude Files="$(var.PublishDir)\**\*.pdb" />
       </Files>
     </Feature>
 

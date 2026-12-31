@@ -18,6 +18,26 @@ public sealed partial class UninstallCleanupService(
 {
     private const string DefaultPrinterName = "Yes Virtual Printer";
     private const int DefaultListenPort = 9100;
+    private const string ExpectedDataDirectoryName = "YesVirtualPrinter";
+    private const string SettingsFileName = "settings.json";
+    private const string JobsDatabaseFileName = "jobs.db";
+    private const string JobsDirectoryName = "jobs";
+
+    private static readonly EnumerationOptions InspectAllEntriesOptions = new()
+    {
+        AttributesToSkip = FileAttributes.None,
+        IgnoreInaccessible = false,
+        RecurseSubdirectories = false,
+        ReturnSpecialDirectories = false,
+    };
+
+    private static readonly EnumerationOptions InspectAllDescendantsOptions = new()
+    {
+        AttributesToSkip = FileAttributes.None,
+        IgnoreInaccessible = false,
+        RecurseSubdirectories = true,
+        ReturnSpecialDirectories = false,
+    };
 
     private static readonly JsonSerializerOptions SettingsJsonOptions = new()
     {
@@ -33,6 +53,24 @@ public sealed partial class UninstallCleanupService(
         Environment.SpecialFolder.Windows,
         Environment.SpecialFolder.ProgramFiles,
         Environment.SpecialFolder.ProgramFilesX86,
+        Environment.SpecialFolder.Desktop,
+        Environment.SpecialFolder.DesktopDirectory,
+        Environment.SpecialFolder.MyDocuments,
+        Environment.SpecialFolder.System,
+        Environment.SpecialFolder.SystemX86,
+        Environment.SpecialFolder.CommonProgramFiles,
+        Environment.SpecialFolder.CommonProgramFilesX86,
+    ];
+
+    private static readonly Environment.SpecialFolder[] ProtectedSystemRootFolders =
+    [
+        Environment.SpecialFolder.Windows,
+        Environment.SpecialFolder.System,
+        Environment.SpecialFolder.SystemX86,
+        Environment.SpecialFolder.ProgramFiles,
+        Environment.SpecialFolder.ProgramFilesX86,
+        Environment.SpecialFolder.CommonProgramFiles,
+        Environment.SpecialFolder.CommonProgramFilesX86,
     ];
 
     private readonly IWindowsSpoolerAdminService _spoolerAdmin =
@@ -83,11 +121,15 @@ public sealed partial class UninstallCleanupService(
 
     private async Task<AppSettings?> TryLoadSettingsAsync(string dataDirectory, CancellationToken cancellationToken)
     {
+        if (!TryNormalizeDeletableDirectory(dataDirectory, out string? normalizedDir) || string.IsNullOrWhiteSpace(normalizedDir))
+        {
+            return null;
+        }
+
         string settingsPath;
         try
         {
-            string normalizedDir = dataDirectory.Trim().Trim('"');
-            settingsPath = Path.Combine(normalizedDir, "settings.json");
+            settingsPath = Path.Combine(normalizedDir, SettingsFileName);
             if (!File.Exists(settingsPath))
             {
                 return null;
@@ -96,6 +138,12 @@ public sealed partial class UninstallCleanupService(
         catch (ArgumentException ex)
         {
             LogSettingsReadWarning(_logger, dataDirectory, ex);
+            return null;
+        }
+
+        if (IsReparsePoint(settingsPath))
+        {
+            LogUnsafeDataDirectory(_logger, settingsPath);
             return null;
         }
 
@@ -149,7 +197,7 @@ public sealed partial class UninstallCleanupService(
 
     private void DeleteDataDirectorySafely(string? dataDirectory)
     {
-        if (!TryNormalizeDeletableDirectory(dataDirectory, out string? fullPath))
+        if (!TryNormalizeDeletableDirectory(dataDirectory, out string? fullPath) || string.IsNullOrWhiteSpace(fullPath))
         {
             return;
         }
@@ -158,14 +206,22 @@ public sealed partial class UninstallCleanupService(
 
         try
         {
-            if (Directory.Exists(fullPath))
+            if (!Directory.Exists(fullPath))
             {
-                Directory.Delete(fullPath, recursive: true);
+                return;
             }
+
+            if (!IsSafeDataDirectoryLayout(fullPath))
+            {
+                LogUnsafeDataDirectory(_logger, fullPath);
+                return;
+            }
+
+            Directory.Delete(fullPath, recursive: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            LogDirectoryDeleteWarning(_logger, fullPath!, ex);
+            LogDirectoryDeleteWarning(_logger, fullPath, ex);
         }
     }
 
@@ -179,7 +235,7 @@ public sealed partial class UninstallCleanupService(
         }
 
         string trimmed = dataDirectory.Trim().Trim('"').Trim();
-        if (string.IsNullOrWhiteSpace(trimmed))
+        if (string.IsNullOrWhiteSpace(trimmed) || IsUncPath(trimmed))
         {
             LogUnsafeDataDirectory(_logger, dataDirectory);
             return false;
@@ -197,6 +253,12 @@ public sealed partial class UninstallCleanupService(
             return false;
         }
 
+        if (IsUncPath(normalized))
+        {
+            LogUnsafeDataDirectory(_logger, normalized);
+            return false;
+        }
+
         string? root = Path.GetPathRoot(normalized);
         if (string.Equals(normalized, root, StringComparison.OrdinalIgnoreCase))
         {
@@ -204,24 +266,186 @@ public sealed partial class UninstallCleanupService(
             return false;
         }
 
-        foreach (Environment.SpecialFolder specialFolder in ProtectedSpecialFolders)
+        if (IsExactMatchOrAncestorOfProtectedFolder(normalized)
+            || IsInsideProtectedSystemSubtree(normalized)
+            || HasReparsePointInPathOrAncestors(normalized))
         {
-            string protectedPath = Environment.GetFolderPath(specialFolder);
-            if (string.IsNullOrWhiteSpace(protectedPath))
-            {
-                continue;
-            }
-
-            string normalizedProtected = TrimTrailingSeparators(Path.GetFullPath(protectedPath));
-            if (string.Equals(normalized, normalizedProtected, StringComparison.OrdinalIgnoreCase))
-            {
-                LogUnsafeDataDirectory(_logger, normalized);
-                return false;
-            }
+            LogUnsafeDataDirectory(_logger, normalized);
+            return false;
         }
 
         fullPath = normalized;
         return true;
+    }
+
+    private static bool IsSafeDataDirectoryLayout(string fullPath)
+    {
+        var directoryInfo = new DirectoryInfo(fullPath);
+        bool hasLayoutMarker = false;
+
+        foreach (FileSystemInfo entry in directoryInfo.EnumerateFileSystemInfos("*", InspectAllEntriesOptions))
+        {
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != FileAttributes.None)
+            {
+                return false;
+            }
+
+            if (entry is DirectoryInfo subDirectory)
+            {
+                if (!string.Equals(subDirectory.Name, JobsDirectoryName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                hasLayoutMarker = true;
+                if (ContainsReparsePointDescendant(subDirectory))
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            if (!IsKnownDataFile(entry.Name, out bool isMarkerFile))
+            {
+                return false;
+            }
+
+            if (isMarkerFile)
+            {
+                hasLayoutMarker = true;
+            }
+        }
+
+        string leafName = Path.GetFileName(fullPath);
+        bool isExpectedLeafName = string.Equals(leafName, ExpectedDataDirectoryName, StringComparison.OrdinalIgnoreCase);
+        return isExpectedLeafName || hasLayoutMarker;
+    }
+
+    private static bool ContainsReparsePointDescendant(DirectoryInfo directory)
+    {
+        foreach (FileSystemInfo descendant in directory.EnumerateFileSystemInfos("*", InspectAllDescendantsOptions))
+        {
+            if ((descendant.Attributes & FileAttributes.ReparsePoint) != FileAttributes.None)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsKnownDataFile(string fileName, out bool isMarkerFile)
+    {
+        if (string.Equals(fileName, SettingsFileName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fileName, JobsDatabaseFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            isMarkerFile = true;
+            return true;
+        }
+
+        isMarkerFile = false;
+        return string.Equals(fileName, "jobs.db-wal", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(fileName, "jobs.db-shm", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(fileName, "jobs.db-journal", StringComparison.OrdinalIgnoreCase)
+               || (fileName.StartsWith("settings.", StringComparison.OrdinalIgnoreCase)
+                   && fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
+                   && fileName.Length > "settings..tmp".Length);
+    }
+
+    private static bool IsExactMatchOrAncestorOfProtectedFolder(string normalizedPath)
+    {
+        foreach (Environment.SpecialFolder specialFolder in ProtectedSpecialFolders)
+        {
+            string? normalizedProtected = GetNormalizedSpecialFolderPath(specialFolder);
+            if (normalizedProtected is not null && IsSameOrAncestorDirectory(normalizedPath, normalizedProtected))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsInsideProtectedSystemSubtree(string normalizedPath)
+    {
+        foreach (Environment.SpecialFolder specialFolder in ProtectedSystemRootFolders)
+        {
+            string? normalizedProtected = GetNormalizedSpecialFolderPath(specialFolder);
+            if (normalizedProtected is not null && IsSameOrAncestorDirectory(normalizedProtected, normalizedPath))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? GetNormalizedSpecialFolderPath(Environment.SpecialFolder specialFolder)
+    {
+        string protectedPath = Environment.GetFolderPath(specialFolder);
+        if (string.IsNullOrWhiteSpace(protectedPath))
+        {
+            return null;
+        }
+
+        return TrimTrailingSeparators(Path.GetFullPath(protectedPath));
+    }
+
+    private static bool IsSameOrAncestorDirectory(string candidatePath, string targetPath)
+    {
+        if (string.Equals(candidatePath, targetPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string candidateWithSeparator = candidatePath.EndsWith(Path.DirectorySeparatorChar)
+            ? candidatePath
+            : candidatePath + Path.DirectorySeparatorChar;
+        return targetPath.StartsWith(candidateWithSeparator, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsUncPath(string path)
+        => path.StartsWith(@"\\", StringComparison.Ordinal)
+           || path.StartsWith("//", StringComparison.Ordinal);
+
+    private static bool HasReparsePointInPathOrAncestors(string fullPath)
+    {
+        string? current = fullPath;
+        while (!string.IsNullOrWhiteSpace(current))
+        {
+            if (IsReparsePoint(current))
+            {
+                return true;
+            }
+
+            string? parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            current = TrimTrailingSeparators(parent);
+        }
+
+        return false;
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            return (attributes & FileAttributes.ReparsePoint) != FileAttributes.None;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return true;
+        }
     }
 
     private static string TrimTrailingSeparators(string path)

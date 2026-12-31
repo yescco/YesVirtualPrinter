@@ -15,11 +15,14 @@ namespace YesVirtualPrinter.Infrastructure.Network;
 public sealed partial class RawTcpPrintListener : IRawTcpPrintListener
 {
     private const int ReadBufferSize = 65_536;
+    private const int MaxConcurrentConnections = 64;
+    private static readonly TimeSpan ConnectionIdleTimeout = TimeSpan.FromMinutes(10);
 
     private readonly IPrintJobPipeline _pipeline;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<RawTcpPrintListener> _logger;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
+    private readonly SemaphoreSlim _connectionSlots = new(MaxConcurrentConnections, MaxConcurrentConnections);
     private readonly ConcurrentDictionary<Guid, Task> _activeConnections = new();
 
     private TcpListener? _listener;
@@ -190,6 +193,7 @@ public sealed partial class RawTcpPrintListener : IRawTcpPrintListener
         {
             _lifecycleLock.Release();
             _lifecycleLock.Dispose();
+            _connectionSlots.Dispose();
         }
     }
 
@@ -263,6 +267,24 @@ public sealed partial class RawTcpPrintListener : IRawTcpPrintListener
                 break;
             }
 
+            bool slotAcquired;
+            try
+            {
+                slotAcquired = await _connectionSlots.WaitAsync(0, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                client.Dispose();
+                break;
+            }
+
+            if (!slotAcquired)
+            {
+                LogConnectionLimitReached(_logger, MaxConcurrentConnections);
+                client.Dispose();
+                continue;
+            }
+
             Guid connectionId = Guid.NewGuid();
             Task connectionTask = HandleClientAsync(connectionId, client, ct);
             _activeConnections[connectionId] = connectionTask;
@@ -308,6 +330,7 @@ public sealed partial class RawTcpPrintListener : IRawTcpPrintListener
         finally
         {
             _activeConnections.TryRemove(connectionId, out _);
+            _connectionSlots.Release();
         }
     }
 
@@ -317,28 +340,31 @@ public sealed partial class RawTcpPrintListener : IRawTcpPrintListener
         ChunkBuffered?.Invoke(this, EventArgs.Empty);
     }
 
-    private static async Task ReadStreamIntoFramerAsync(
+    private async Task ReadStreamIntoFramerAsync(
         NetworkStream stream,
         PrintStreamFramer framer,
         CancellationToken ct)
     {
+        using var idleCts = new CancellationTokenSource(ConnectionIdleTimeout, _timeProvider);
+        using var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct, idleCts.Token);
         byte[] buffer = new byte[ReadBufferSize];
         try
         {
-            while (!ct.IsCancellationRequested)
+            while (!readCts.IsCancellationRequested)
             {
-                int bytesRead = await stream.ReadAsync(buffer, ct).ConfigureAwait(false);
+                int bytesRead = await stream.ReadAsync(buffer, readCts.Token).ConfigureAwait(false);
                 if (bytesRead <= 0)
                 {
                     break;
                 }
 
+                idleCts.CancelAfter(ConnectionIdleTimeout);
                 framer.AppendChunk(buffer.AsSpan(0, bytesRead));
             }
         }
         catch (OperationCanceledException)
         {
-            // Expected when consumer aborts on oversized frame or listener stops.
+            // Expected when consumer aborts on oversized frame, idle timeout elapses, or listener stops.
         }
         catch (IOException)
         {
@@ -360,9 +386,10 @@ public sealed partial class RawTcpPrintListener : IRawTcpPrintListener
         {
             if (frame.RejectReason == FrameRejectReason.PayloadTooLarge)
             {
+                long attemptedBytes = maxBytes < long.MaxValue ? maxBytes + 1 : long.MaxValue;
                 var rejectedArgs = new FrameRejectedEventArgs(
                     FrameRejectReason.PayloadTooLarge,
-                    maxBytes + 1,
+                    attemptedBytes,
                     maxBytes,
                     string.Create(CultureInfo.InvariantCulture, $"接收到的打印数据流超过最大限制（{maxBytes} 字节），已拒绝接收。"));
                 FrameRejected?.Invoke(this, rejectedArgs);
@@ -380,4 +407,7 @@ public sealed partial class RawTcpPrintListener : IRawTcpPrintListener
 
     [LoggerMessage(EventId = 60, Level = LogLevel.Debug, Message = "TCP client connection {ConnectionId} closed")]
     private static partial void LogConnectionClosed(ILogger logger, Guid connectionId, Exception exception);
+
+    [LoggerMessage(EventId = 61, Level = LogLevel.Warning, Message = "Rejected TCP connection because concurrent limit ({MaxConnections}) was reached")]
+    private static partial void LogConnectionLimitReached(ILogger logger, int maxConnections);
 }

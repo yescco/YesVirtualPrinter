@@ -60,7 +60,10 @@ public static class InfrastructureServiceCollectionExtensions
         Func<string> resolvedExeProvider = executablePathProvider ?? ResolveDefaultExecutablePath;
 
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton<HttpClient>();
+        services.TryAddSingleton<HttpClient>(static _ => new HttpClient(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+        }));
 
         services.AddSingleton<ISettingsStore>(_ => new JsonSettingsStore(dataDirectory));
         services.AddSingleton<IJobRepository>(sp => new SqliteJobRepository(

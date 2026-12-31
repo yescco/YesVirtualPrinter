@@ -1,5 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-
 namespace YesVirtualPrinter.Core.Models;
 
 /// <summary>
@@ -40,8 +38,7 @@ public sealed record AppSettings
     /// <summary>
     /// Gets the base URL of the Labelary ZPL rendering service.
     /// </summary>
-    [SuppressMessage("Security", "S5332:Using http protocol is insecure. Use https instead.", Justification = "Default Labelary HTTP endpoint per SPEC.md §3.1; user-configurable.")]
-    public string LabelaryBaseUrl { get; init; } = "http://api.labelary.com";
+    public string LabelaryBaseUrl { get; init; } = "https://api.labelary.com";
 
     /// <summary>
     /// Gets the default rendering DPI for PostScript jobs.

@@ -18,22 +18,32 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
+    permissions:
+      contents: read
     defaults:
       run:
         shell: pwsh
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      publish_release: ${{ steps.meta.outputs.publish_release }}
+      msi_name: ${{ steps.meta.outputs.msi_name }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
 
       - name: Resolve release metadata
         id: meta
@@ -73,12 +83,12 @@ jobs:
           Write-Host "Resolved release metadata: tag=$tag version=$version is_prerelease=$isPrerelease publish_release=$publishRelease msi_name=$msiName"
 
       - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: '10.0.x'
 
       - name: Cache NuGet packages
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.nuget/packages
           key: ${{ runner.os }}-nuget-${{ hashFiles('Directory.Packages.props', '**/*.csproj') }}
@@ -128,7 +138,7 @@ jobs:
           Get-Content -Path $sumsPath
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: YesVirtualPrinter-${{ steps.meta.outputs.version }}-win-x64
           path: |
@@ -137,27 +147,86 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish GitHub Release
-        if: steps.meta.outputs.publish_release == 'true'
+  publish:
+    needs: build
+    if: needs.build.outputs.publish_release == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    # Optional: attach a protected GitHub `environment:` (with required reviewers)
+    # configured in repository settings to gate release publishing.
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Download workflow artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: YesVirtualPrinter-${{ needs.build.outputs.version }}-win-x64
+          path: .artifacts
+
+      - name: Verify MSI SHA-256 checksum
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
-          MSI_PATH: .artifacts/${{ steps.meta.outputs.msi_name }}
-          SUMS_PATH: .artifacts/SHA256SUMS.txt
-          TARGET_SHA: ${{ github.sha }}
+          MSI_NAME: ${{ needs.build.outputs.msi_name }}
         run: |
           Set-StrictMode -Version Latest
           $ErrorActionPreference = 'Stop'
 
-          gh release view $env:RELEASE_TAG *> $null
+          $msiPath = Join-Path ".artifacts" $env:MSI_NAME
+          $sumsPath = Join-Path ".artifacts" "SHA256SUMS.txt"
+          if (-not (Test-Path $msiPath -PathType Leaf)) {
+            throw "Downloaded MSI artifact not found: $msiPath"
+          }
+          if (-not (Test-Path $sumsPath -PathType Leaf)) {
+            throw "Downloaded checksum file not found: $sumsPath"
+          }
+
+          $lines = @(Get-Content -Path $sumsPath | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+          if ($lines.Count -ne 1) {
+            throw "Expected exactly one checksum entry in $sumsPath, found $($lines.Count)."
+          }
+          if ($lines[0] -notmatch '^(?<hash>[0-9a-fA-F]{64})\s+\*?(?<file>.+)$') {
+            throw "Malformed SHA256SUMS.txt entry: '$($lines[0])'."
+          }
+
+          $expectedHash = $Matches['hash'].ToLowerInvariant()
+          $expectedFile = $Matches['file'].Trim()
+          if ($expectedFile -ne $env:MSI_NAME) {
+            throw "Checksum filename mismatch: expected '$($env:MSI_NAME)', found '$expectedFile'."
+          }
+
+          $actualHash = (Get-FileHash -Path $msiPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "SHA-256 verification failed for $($env:MSI_NAME): expected $expectedHash, got $actualHash."
+          }
+
+          Write-Host "Verified SHA-256 for $($env:MSI_NAME): $actualHash"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease }}
+          MSI_PATH: .artifacts/${{ needs.build.outputs.msi_name }}
+          SUMS_PATH: .artifacts/SHA256SUMS.txt
+          TARGET_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          $existingReleaseJson = gh release view $env:RELEASE_TAG --json isPrerelease 2>$null
           $releaseExists = ($LASTEXITCODE -eq 0)
 
           if ($releaseExists) {
+            $existingIsPrerelease = ($null -ne $existingReleaseJson) -and (($existingReleaseJson | ConvertFrom-Json).isPrerelease -eq $true)
+            if ($env:IS_PRERELEASE -ne 'true' -or -not $existingIsPrerelease) {
+              throw "Refusing to overwrite existing stable release '$env:RELEASE_TAG'. Publish a new SemVer tag instead."
+            }
             gh release upload $env:RELEASE_TAG $env:MSI_PATH $env:SUMS_PATH --clobber
             if ($LASTEXITCODE -ne 0) { throw "Failed to upload release assets for $env:RELEASE_TAG." }
-            $preArg = if ($env:IS_PRERELEASE -eq 'true') { '--prerelease' } else { '--prerelease=false' }
-            gh release edit $env:RELEASE_TAG $preArg
+            gh release edit $env:RELEASE_TAG --prerelease
             if ($LASTEXITCODE -ne 0) { throw "Failed to update prerelease flag for $env:RELEASE_TAG." }
           }
           else {
@@ -167,7 +236,7 @@ jobs:
               '--title', "Yes Virtual Printer $($env:RELEASE_TAG)",
               '--generate-notes'
             )
-            if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') {
+            if ($env:EVENT_NAME -eq 'workflow_dispatch') {
               $ghArgs += @('--target', $env:TARGET_SHA)
             }
             if ($env:IS_PRERELEASE -eq 'true') {

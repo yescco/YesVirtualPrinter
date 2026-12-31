@@ -43,6 +43,9 @@ Write-Host "Publishing YesVirtualPrinter.App ($Configuration, win-x64, self-cont
     --self-contained true `
     -p:PublishReadyToRun=true `
     -p:PublishSingleFile=false `
+    -p:DebugType=none `
+    -p:DebugSymbols=false `
+    -p:ContinuousIntegrationBuild=true `
     -p:ErrorOnDuplicatePublishOutputFiles=false `
     -p:Version=$normalizedVersion `
     -p:AssemblyVersion=$assemblyVersion `
@@ -94,7 +97,7 @@ if (Test-Path $msiPath) {
 Write-Host "Building MSI with $wixExe -> $msiPath ..."
 & $wixExe build `
     -arch x64 `
-    -ext WixToolset.UI.wixext `
+    -ext WixToolset.UI.wixext/6.0.2 `
     -d "PublishDir=$publishDir" `
     -d "SourceDir=$installerDir" `
     -d "ProductVersion=$numericVersion" `

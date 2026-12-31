@@ -9,6 +9,22 @@ namespace YesVirtualPrinter.Infrastructure.Storage;
 /// </summary>
 public sealed class JsonSettingsStore : ISettingsStore
 {
+    private const int MinListenPort = 1;
+    private const int MaxListenPort = 65535;
+    private const int MinIdleFrameTimeoutMs = 50;
+    private const int MaxIdleFrameTimeoutMs = 30_000;
+    private const long MinMaxPayloadBytes = 1024;
+    private const long MaxMaxPayloadBytes = 268_435_456;
+    private const int MinMaxHistoryJobs = 1;
+    private const int MaxMaxHistoryJobs = 1000;
+    private const int MinPostScriptDpi = 72;
+    private const int MaxPostScriptDpi = 600;
+    private static readonly TimeSpan MinPostScriptTimeout = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan MaxPostScriptTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan MinLabelaryPageTimeout = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan MaxLabelaryPageTimeout = TimeSpan.FromMinutes(2);
+    private static readonly AppSettings Defaults = new();
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -49,8 +65,72 @@ public sealed class JsonSettingsStore : ISettingsStore
             AppSettings? loaded = await JsonSerializer
                 .DeserializeAsync<AppSettings>(stream, JsonOptions, cancellationToken)
                 .ConfigureAwait(false);
-            return loaded ?? new AppSettings();
+            return loaded is null ? new AppSettings() : Sanitize(loaded);
         }
+    }
+
+    private static AppSettings Sanitize(AppSettings settings) => settings with
+    {
+        ListenPort = settings.ListenPort is >= MinListenPort and <= MaxListenPort
+            ? settings.ListenPort
+            : Defaults.ListenPort,
+        IdleFrameTimeoutMs = ClampInt(
+            settings.IdleFrameTimeoutMs,
+            MinIdleFrameTimeoutMs,
+            MaxIdleFrameTimeoutMs,
+            Defaults.IdleFrameTimeoutMs),
+        MaxPayloadBytes = ClampLong(
+            settings.MaxPayloadBytes,
+            MinMaxPayloadBytes,
+            MaxMaxPayloadBytes,
+            Defaults.MaxPayloadBytes),
+        MaxHistoryJobs = ClampInt(
+            settings.MaxHistoryJobs,
+            MinMaxHistoryJobs,
+            MaxMaxHistoryJobs,
+            Defaults.MaxHistoryJobs),
+        DefaultPostScriptDpi = ClampInt(
+            settings.DefaultPostScriptDpi,
+            MinPostScriptDpi,
+            MaxPostScriptDpi,
+            Defaults.DefaultPostScriptDpi),
+        DefaultZplDpmm = settings.DefaultZplDpmm is 6 or 8 or 12 or 24
+            ? settings.DefaultZplDpmm
+            : Defaults.DefaultZplDpmm,
+        DefaultEscPosPaperWidthMm = settings.DefaultEscPosPaperWidthMm is 58 or 80
+            ? settings.DefaultEscPosPaperWidthMm
+            : Defaults.DefaultEscPosPaperWidthMm,
+        PostScriptTimeout = ClampTimeout(
+            settings.PostScriptTimeout,
+            MinPostScriptTimeout,
+            MaxPostScriptTimeout,
+            Defaults.PostScriptTimeout),
+        LabelaryPageTimeout = ClampTimeout(
+            settings.LabelaryPageTimeout,
+            MinLabelaryPageTimeout,
+            MaxLabelaryPageTimeout,
+            Defaults.LabelaryPageTimeout),
+    };
+
+    private static int ClampInt(int value, int min, int max, int fallback)
+        => value <= 0 ? fallback : Math.Clamp(value, min, max);
+
+    private static long ClampLong(long value, long min, long max, long fallback)
+        => value <= 0 ? fallback : Math.Clamp(value, min, max);
+
+    private static TimeSpan ClampTimeout(TimeSpan value, TimeSpan min, TimeSpan max, TimeSpan fallback)
+    {
+        if (value <= TimeSpan.Zero)
+        {
+            return fallback;
+        }
+
+        if (value < min)
+        {
+            return min;
+        }
+
+        return value > max ? max : value;
     }
 
     /// <inheritdoc />

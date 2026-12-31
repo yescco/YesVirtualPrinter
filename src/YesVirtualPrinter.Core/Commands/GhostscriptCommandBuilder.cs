@@ -11,7 +11,6 @@ public static partial class GhostscriptCommandBuilder
     private const int MinDpi = 72;
     private const int MaxDpi = 600;
     private const string OutputFilePrefix = "-sOutputFile=";
-    private const string DevicePrefix = "-sDEVICE=";
     private const string RequiredDeviceSwitch = "-sDEVICE=png16m";
     private const string DummyProgramToken = "-gs";
 
@@ -64,13 +63,14 @@ public static partial class GhostscriptCommandBuilder
     {
         ArgumentNullException.ThrowIfNull(argsAfterFlag);
 
-        List<string> optionalSwitches = [];
+        bool includeQuiet = false;
+        int? dpi = null;
         string? outputPattern = null;
         string? rawInputPath = null;
 
         foreach (string arg in argsAfterFlag)
         {
-            ParseSingleRenderPsArgument(arg, optionalSwitches, ref outputPattern, ref rawInputPath);
+            ParseSingleRenderPsArgument(arg, ref includeQuiet, ref dpi, ref outputPattern, ref rawInputPath);
         }
 
         if (string.IsNullOrWhiteSpace(outputPattern))
@@ -89,11 +89,22 @@ public static partial class GhostscriptCommandBuilder
             "-dSAFER",
             "-dBATCH",
             "-dNOPAUSE",
-            RequiredDeviceSwitch,
-            .. optionalSwitches,
-            $"{OutputFilePrefix}{outputPattern}",
-            normalizedInputPath,
         ];
+
+        if (includeQuiet)
+        {
+            normalizedSwitches.Add("-dQUIET");
+        }
+
+        normalizedSwitches.Add(RequiredDeviceSwitch);
+
+        if (dpi.HasValue)
+        {
+            normalizedSwitches.Add(string.Create(CultureInfo.InvariantCulture, $"-r{dpi.Value}"));
+        }
+
+        normalizedSwitches.Add($"{OutputFilePrefix}{outputPattern}");
+        normalizedSwitches.Add(normalizedInputPath);
 
         return new RenderPsArguments(normalizedInputPath, outputPattern, normalizedSwitches);
     }
@@ -117,7 +128,8 @@ public static partial class GhostscriptCommandBuilder
 
     private static void ParseSingleRenderPsArgument(
         string arg,
-        List<string> optionalSwitches,
+        ref bool includeQuiet,
+        ref int? dpi,
         ref string? outputPattern,
         ref string? rawInputPath)
     {
@@ -126,20 +138,20 @@ public static partial class GhostscriptCommandBuilder
             throw new ArgumentException("Render-ps arguments cannot contain null or whitespace entries.", nameof(arg));
         }
 
-        if (IsUnsafeSwitch(arg))
-        {
-            throw new ArgumentException($"Unsafe Ghostscript switch '{arg}' is not permitted.", nameof(arg));
-        }
-
         if (arg.StartsWith(OutputFilePrefix, StringComparison.OrdinalIgnoreCase))
         {
-            outputPattern = ExtractOutputPattern(arg);
+            if (outputPattern is not null)
+            {
+                throw new ArgumentException("Multiple -sOutputFile= arguments are not supported.", nameof(arg));
+            }
+
+            outputPattern = ExtractAndValidateOutputPattern(arg);
             return;
         }
 
         if (arg.StartsWith('-'))
         {
-            CollectSafeSwitch(arg, optionalSwitches);
+            CollectAllowedSwitch(arg, ref includeQuiet, ref dpi);
             return;
         }
 
@@ -148,16 +160,10 @@ public static partial class GhostscriptCommandBuilder
             throw new ArgumentException("Multiple input PostScript file paths are not supported.", nameof(arg));
         }
 
-        rawInputPath = arg.Trim();
+        rawInputPath = ValidateInputPath(arg);
     }
 
-    private static bool IsUnsafeSwitch(string arg)
-        => arg.StartsWith("-dNOSAFER", StringComparison.OrdinalIgnoreCase)
-            || arg.StartsWith("-dDELAYSAFER", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(arg, "-dSAFER=false", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(arg, "-dSAFER=0", StringComparison.OrdinalIgnoreCase);
-
-    private static string ExtractOutputPattern(string arg)
+    private static string ExtractAndValidateOutputPattern(string arg)
     {
         string value = arg[OutputFilePrefix.Length..];
         if (string.IsNullOrWhiteSpace(value))
@@ -165,29 +171,92 @@ public static partial class GhostscriptCommandBuilder
             throw new ArgumentException("Ghostscript -sOutputFile= pattern cannot be empty.", nameof(arg));
         }
 
+        if (value.Any(char.IsControl))
+        {
+            throw new ArgumentException("Ghostscript -sOutputFile= pattern cannot contain control characters.", nameof(arg));
+        }
+
+        if (value.StartsWith(@"\\", StringComparison.Ordinal) || value.StartsWith("//", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("UNC Ghostscript -sOutputFile= paths are not permitted.", nameof(arg));
+        }
+
+        if (value.StartsWith('%')
+            || value.Contains("%pipe%", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("%stdout%", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"Unsafe Ghostscript -sOutputFile= target '{value}' is not permitted.", nameof(arg));
+        }
+
+        if (HasParentTraversalSegment(value))
+        {
+            throw new ArgumentException("Parent directory traversal is not permitted in -sOutputFile=.", nameof(arg));
+        }
+
+        string fileName = Path.GetFileName(value);
+        if (string.IsNullOrWhiteSpace(fileName) || !SafeOutputFileNameRegex().IsMatch(fileName))
+        {
+            throw new ArgumentException($"Ghostscript -sOutputFile= file name '{fileName}' is not a valid PNG pattern.", nameof(arg));
+        }
+
         return value;
     }
 
-    private static void CollectSafeSwitch(string arg, List<string> optionalSwitches)
+    private static string ValidateInputPath(string rawArg)
+    {
+        if (rawArg.Any(char.IsControl))
+        {
+            throw new ArgumentException("Input PostScript file path cannot contain control characters.", nameof(rawArg));
+        }
+
+        string trimmed = rawArg.Trim();
+        if (trimmed.StartsWith('%'))
+        {
+            throw new ArgumentException($"Unsafe input PostScript path '{trimmed}' is not permitted.", nameof(rawArg));
+        }
+
+        return trimmed;
+    }
+
+    private static bool HasParentTraversalSegment(string path)
+        => path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries)
+            .Any(static segment => string.Equals(segment, "..", StringComparison.Ordinal));
+
+    private static void CollectAllowedSwitch(string arg, ref bool includeQuiet, ref int? dpi)
     {
         if (string.Equals(arg, "-dSAFER", StringComparison.OrdinalIgnoreCase)
             || string.Equals(arg, "-dBATCH", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(arg, "-dNOPAUSE", StringComparison.OrdinalIgnoreCase))
+            || string.Equals(arg, "-dNOPAUSE", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(arg, RequiredDeviceSwitch, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        if (arg.StartsWith(DevicePrefix, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(arg, "-dQUIET", StringComparison.OrdinalIgnoreCase))
         {
-            if (!string.Equals(arg, RequiredDeviceSwitch, StringComparison.OrdinalIgnoreCase))
+            includeQuiet = true;
+            return;
+        }
+
+        if (arg.StartsWith("-r", StringComparison.OrdinalIgnoreCase))
+        {
+            if (dpi.HasValue)
             {
-                throw new ArgumentException($"Unsupported Ghostscript output device switch '{arg}'.", nameof(arg));
+                throw new ArgumentException("Multiple -r DPI switches are not supported.", nameof(arg));
             }
 
+            ReadOnlySpan<char> dpiSpan = arg.AsSpan(2);
+            if (!int.TryParse(dpiSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedDpi)
+                || parsedDpi is < MinDpi or > MaxDpi)
+            {
+                throw new ArgumentException($"Ghostscript DPI switch '{arg}' must be an integer in [{MinDpi}, {MaxDpi}].", nameof(arg));
+            }
+
+            dpi = parsedDpi;
             return;
         }
 
-        optionalSwitches.Add(arg);
+        throw new ArgumentException($"Ghostscript switch '{arg}' is not permitted.", nameof(arg));
     }
 
     /// <summary>
@@ -222,4 +291,7 @@ public static partial class GhostscriptCommandBuilder
 
     [GeneratedRegex(@"(?<page>\d+)$", RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 500)]
     private static partial Regex TrailingDigitsRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9_.-]+(?:%\d*d[A-Za-z0-9_.-]*)?\.png$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 500)]
+    private static partial Regex SafeOutputFileNameRegex();
 }

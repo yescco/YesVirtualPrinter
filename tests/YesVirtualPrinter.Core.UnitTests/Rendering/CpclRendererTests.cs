@@ -193,6 +193,55 @@ public sealed class CpclRendererTests
         output.Pages[0].ImagePath.ShouldExistAsNonEmptyFile();
     }
 
+    [Fact]
+    public async Task ExpandedGraphics_WithOverflowingOrExcessiveDimensions_IsSkippedSafely()
+    {
+        byte[] payload = System.Text.Encoding.ASCII.GetBytes(
+            "! 0 200 200 200 1\r\n"
+            + "EG 65536 65536 0 0 FF\r\n"
+            + "EG 600 100 0 0 FF\r\n"
+            + "TEXT 4 0 10 20 SAFE\r\n"
+            + "PRINT\r\n");
+
+        var parser = new CpclByteParser();
+        IReadOnlyList<CpclPage> pages = parser.Parse(payload);
+        pages.Count.ShouldBe(1);
+        pages[0].Commands.OfType<CpclCommand.Bitmap>().ShouldBeEmpty();
+
+        var renderer = new CpclSkiaRenderer();
+        using var tempDir = new TempDirectoryScope("cpcl-eg-overflow");
+        RenderOutput output = await renderer.RenderAsync(
+            CreateJob(payload.Length),
+            payload,
+            tempDir.DirectoryPath,
+            TestContext.Current.CancellationToken);
+
+        output.Success.ShouldBeTrue(output.ErrorMessage);
+        output.Pages.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task RenderAsync_WithMoreThan100Pages_CapsRenderedPagesAt100()
+    {
+        var sb = new System.Text.StringBuilder();
+        for (int i = 0; i < 105; i++)
+        {
+            sb.Append("! 0 200 200 64 1\r\nPRINT\r\n");
+        }
+
+        byte[] payload = System.Text.Encoding.ASCII.GetBytes(sb.ToString());
+        var renderer = new CpclSkiaRenderer();
+        using var tempDir = new TempDirectoryScope("cpcl-page-cap");
+        RenderOutput output = await renderer.RenderAsync(
+            CreateJob(payload.Length),
+            payload,
+            tempDir.DirectoryPath,
+            TestContext.Current.CancellationToken);
+
+        output.Success.ShouldBeTrue(output.ErrorMessage);
+        output.Pages.Count.ShouldBe(100);
+    }
+
     private static PrintJob CreateJob(int payloadLength) => new()
     {
         Id = Guid.NewGuid(),

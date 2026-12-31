@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
@@ -17,7 +18,8 @@ public sealed class WindowsSpoolerFallbackAndCleanupTests
     [Theory]
     [InlineData("Yes Virtual Printer", 9100, "YVP_127.0.0.1_9100")]
     [InlineData("Custom Virtual Printer", 19100, "YVP_127.0.0.1_19100")]
-    public async Task WindowsSpoolerAdminService_RegisterScript_OmitsInvalidSnmpParameterForRawTcpPort(
+    [InlineData("Bob's Virtual Printer", 9100, "YVP_127.0.0.1_9100")]
+    public async Task WindowsSpoolerAdminService_RegisterScript_UsesEnvironmentVariablesAndOmitsSnmpParameter(
         string printerName,
         int port,
         string expectedPortName)
@@ -38,6 +40,10 @@ public sealed class WindowsSpoolerFallbackAndCleanupTests
 
         ProcessRunRequest request = processRunner.Requests[0];
         request.FileName.ShouldBe("powershell.exe", StringCompareShould.IgnoreCase);
+        request.EnvironmentVariables.ShouldNotBeNull();
+        request.EnvironmentVariables["YVP_PRINTER_NAME"].ShouldBe(printerName);
+        request.EnvironmentVariables["YVP_PORT_NAME"].ShouldBe(expectedPortName);
+        request.EnvironmentVariables["YVP_DRIVER_NAME"].ShouldBe("MS Publisher Imagesetter");
 
         int commandFlagIndex = request.Arguments.ToList().FindIndex(static a => string.Equals(a, "-Command", StringComparison.OrdinalIgnoreCase));
         commandFlagIndex.ShouldBeGreaterThanOrEqualTo(0);
@@ -45,12 +51,18 @@ public sealed class WindowsSpoolerFallbackAndCleanupTests
 
         string script = request.Arguments[commandFlagIndex + 1];
         script.ShouldNotBeBlank();
-        script.ShouldContain($"Add-PrinterPort -Name '{expectedPortName}' -PrinterHostAddress '127.0.0.1' -PortNumber {port} }}");
+        script.ShouldContain("$printerName = $env:YVP_PRINTER_NAME");
+        script.ShouldContain("$portName = $env:YVP_PORT_NAME");
+        script.ShouldContain("$driverName = $env:YVP_DRIVER_NAME");
+        script.ShouldContain($"Add-PrinterPort -Name $portName -PrinterHostAddress '127.0.0.1' -PortNumber {port} }}");
         script.ShouldNotContain("-SNMP", Case.Insensitive);
-        script.ShouldContain("Get-PrinterDriver -Name 'MS Publisher Imagesetter'");
-        script.ShouldContain("Add-PrinterDriver -Name 'MS Publisher Imagesetter'");
-        script.ShouldContain($"Add-Printer -Name '{printerName}' -DriverName 'MS Publisher Imagesetter' -PortName '{expectedPortName}'");
-        script.ShouldContain($"Set-Printer -Name '{printerName}' -DriverName 'MS Publisher Imagesetter' -PortName '{expectedPortName}'");
+        script.ShouldContain("Get-PrinterDriver -Name $driverName");
+        script.ShouldContain("Add-PrinterDriver -Name $driverName");
+        script.ShouldContain("Add-Printer -Name $printerName -DriverName $driverName -PortName $portName");
+        script.ShouldContain("Set-Printer -Name $printerName -DriverName $driverName -PortName $portName");
+        script.ShouldNotContain(printerName, Case.Insensitive);
+        script.ShouldNotContain(expectedPortName, Case.Insensitive);
+        script.ShouldNotContain("MS Publisher Imagesetter", Case.Insensitive);
         logGuard.AssertClean();
     }
 
@@ -93,13 +105,12 @@ public sealed class WindowsSpoolerFallbackAndCleanupTests
     }
 
     [Theory]
-    [InlineData("Yes Virtual Printer", 9100, "Yes Virtual Printer", "YVP_127.0.0.1_9100")]
-    [InlineData("Custom Virtual Printer", 19100, "Custom Virtual Printer", "YVP_127.0.0.1_19100")]
-    [InlineData("Bob's Virtual Printer", 9100, "Bob''s Virtual Printer", "YVP_127.0.0.1_9100")]
-    public async Task WindowsSpoolerAdminService_UnregisterScript_PurgesJobsChecksSharedPortRetriesAndEscapesNames(
+    [InlineData("Yes Virtual Printer", 9100, "YVP_127.0.0.1_9100")]
+    [InlineData("Custom Virtual Printer", 19100, "YVP_127.0.0.1_19100")]
+    [InlineData("Bob's Virtual Printer", 9100, "YVP_127.0.0.1_9100")]
+    public async Task WindowsSpoolerAdminService_UnregisterScript_UsesEnvironmentVariablesAndPurgesJobsSafely(
         string printerName,
         int port,
-        string expectedEscapedPrinter,
         string expectedPortName)
     {
         using var logGuard = new FakeLogGuard();
@@ -119,14 +130,21 @@ public sealed class WindowsSpoolerFallbackAndCleanupTests
 
         ProcessRunRequest request = processRunner.Requests[0];
         request.FileName.ShouldBe("powershell.exe", StringCompareShould.IgnoreCase);
+        request.EnvironmentVariables.ShouldNotBeNull();
+        request.EnvironmentVariables["YVP_PRINTER_NAME"].ShouldBe(printerName);
+        request.EnvironmentVariables["YVP_PORT_NAME"].ShouldBe(expectedPortName);
+        request.EnvironmentVariables["YVP_DRIVER_NAME"].ShouldBe("MS Publisher Imagesetter");
 
         int commandFlagIndex = request.Arguments.ToList().FindIndex(static a => string.Equals(a, "-Command", StringComparison.OrdinalIgnoreCase));
         commandFlagIndex.ShouldBeGreaterThanOrEqualTo(0);
         (commandFlagIndex + 1).ShouldBeLessThan(request.Arguments.Count);
 
         string script = request.Arguments[commandFlagIndex + 1];
-        script.ShouldContain($"$printerName = '{expectedEscapedPrinter}'");
-        script.ShouldContain($"$portName = '{expectedPortName}'");
+        script.ShouldContain("$printerName = $env:YVP_PRINTER_NAME");
+        script.ShouldContain("$portName = $env:YVP_PORT_NAME");
+        script.ShouldNotContain(printerName, Case.Insensitive);
+        script.ShouldNotContain("Bob''s Virtual Printer", Case.Insensitive);
+        script.ShouldNotContain(expectedPortName, Case.Insensitive);
         script.ShouldContain("Get-PrintJob");
         script.ShouldContain("Remove-PrintJob");
         script.ShouldContain("Remove-Printer");
@@ -535,6 +553,148 @@ public sealed class WindowsSpoolerFallbackAndCleanupTests
         spoolerAdmin.UnregisterCalls.ShouldAllBe(static call =>
             call.PrinterName == "Yes Virtual Printer" && call.Port == 9100);
         logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task UninstallCleanupService_WhenDirectoryContainsUnknownFileOrIsUnrecognizedEmptyDirectory_RefusesDeletion()
+    {
+        using var tempDir = new TempDirectoryScope("uninstall-cleanup-unknown-layout");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string yvpWithUnknownFile = tempDir.GetPath("YesVirtualPrinter");
+        Directory.CreateDirectory(yvpWithUnknownFile);
+        string sentinelFile = Path.Combine(yvpWithUnknownFile, "keep.txt");
+        await File.WriteAllTextAsync(sentinelFile, "user data", ct);
+
+        string emptyArbitraryDir = tempDir.GetPath("ArbitraryEmptyFolder");
+        Directory.CreateDirectory(emptyArbitraryDir);
+
+        var spoolerAdmin = new RecordingSpoolerAdminService();
+        var cleanupService = new UninstallCleanupService(
+            spoolerAdmin,
+            logGuard.CreateLogger<UninstallCleanupService>());
+
+        await cleanupService.ExecuteAsync(yvpWithUnknownFile, ct);
+        await cleanupService.ExecuteAsync(emptyArbitraryDir, ct);
+
+        Directory.Exists(yvpWithUnknownFile).ShouldBeTrue();
+        File.Exists(sentinelFile).ShouldBeTrue();
+        Directory.Exists(emptyArbitraryDir).ShouldBeTrue();
+        logGuard.Collector.GetSnapshot().Count(static r =>
+            r.Level == LogLevel.Warning
+            && r.Message.Contains("Refusing to delete unsafe", StringComparison.Ordinal)).ShouldBeGreaterThanOrEqualTo(2);
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task UninstallCleanupService_WhenDataDirectoryIsProtectedSubdirectoryOrUnc_RefusesDeletion()
+    {
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string windowsSubdir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp", "YesVirtualPrinter");
+        string programFilesSubdir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Contoso", "YesVirtualPrinter");
+        const string uncPath = @"\\server\share\YesVirtualPrinter";
+
+        var spoolerAdmin = new RecordingSpoolerAdminService();
+        var cleanupService = new UninstallCleanupService(
+            spoolerAdmin,
+            logGuard.CreateLogger<UninstallCleanupService>());
+
+        await cleanupService.ExecuteAsync(windowsSubdir, ct);
+        await cleanupService.ExecuteAsync(programFilesSubdir, ct);
+        await cleanupService.ExecuteAsync(uncPath, ct);
+
+        logGuard.Collector.GetSnapshot().Count(static r =>
+            r.Level == LogLevel.Warning
+            && r.Message.Contains("Refusing to delete unsafe", StringComparison.Ordinal)).ShouldBeGreaterThanOrEqualTo(3);
+        logGuard.AssertClean();
+    }
+
+    [Fact]
+    public async Task UninstallCleanupService_WhenDataDirectoryOrDescendantIsReparsePoint_RefusesDeletion()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var tempDir = new TempDirectoryScope("uninstall-cleanup-reparse");
+        using var logGuard = new FakeLogGuard();
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string targetDir = tempDir.GetPath("TargetData");
+        Directory.CreateDirectory(targetDir);
+        string targetSentinel = Path.Combine(targetDir, "keep.txt");
+        await File.WriteAllTextAsync(targetSentinel, "preserve me", ct);
+
+        string junctionRoot = tempDir.GetPath("YesVirtualPrinter");
+        string jobsHostDir = tempDir.GetPath("JobsHost");
+        string jobsDir = Path.Combine(jobsHostDir, "jobs");
+        Directory.CreateDirectory(jobsDir);
+        string nestedJunction = Path.Combine(jobsDir, "linked");
+        string hostSettings = Path.Combine(jobsHostDir, "settings.json");
+        await File.WriteAllTextAsync(hostSettings, "{}", ct);
+
+        try
+        {
+            await CreateDirectoryJunctionAsync(junctionRoot, targetDir, ct);
+            await CreateDirectoryJunctionAsync(nestedJunction, targetDir, ct);
+
+            var spoolerAdmin = new RecordingSpoolerAdminService();
+            var cleanupService = new UninstallCleanupService(
+                spoolerAdmin,
+                logGuard.CreateLogger<UninstallCleanupService>());
+
+            await cleanupService.ExecuteAsync(junctionRoot, ct);
+            await cleanupService.ExecuteAsync(jobsHostDir, ct);
+
+            Directory.Exists(junctionRoot).ShouldBeTrue();
+            Directory.Exists(targetDir).ShouldBeTrue();
+            File.Exists(targetSentinel).ShouldBeTrue();
+            Directory.Exists(jobsHostDir).ShouldBeTrue();
+            Directory.Exists(nestedJunction).ShouldBeTrue();
+            logGuard.Collector.GetSnapshot().Count(static r =>
+                r.Level == LogLevel.Warning
+                && r.Message.Contains("Refusing to delete unsafe", StringComparison.Ordinal)).ShouldBeGreaterThanOrEqualTo(2);
+            logGuard.AssertClean();
+        }
+        finally
+        {
+            DeleteJunctionIfExists(nestedJunction);
+            DeleteJunctionIfExists(junctionRoot);
+        }
+    }
+
+    private static async Task CreateDirectoryJunctionAsync(string linkPath, string targetPath, CancellationToken cancellationToken)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            Arguments = $"/d /s /c \"mklink /J \"{linkPath}\" \"{targetPath}\"\"",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+
+        using var process = Process.Start(startInfo);
+        process.ShouldNotBeNull();
+        Task<string> stdOutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        Task<string> stdErrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        _ = await stdOutTask.ConfigureAwait(false);
+        string stdErr = await stdErrTask.ConfigureAwait(false);
+        process.ExitCode.ShouldBe(0, $"Failed to create NTFS junction '{linkPath}' -> '{targetPath}': {stdErr}");
+    }
+
+    private static void DeleteJunctionIfExists(string linkPath)
+    {
+        if (Directory.Exists(linkPath))
+        {
+            Directory.Delete(linkPath, recursive: false);
+        }
     }
 
     private static ProcessRunResult CreateResult(int exitCode, string stdErr = "", string stdOut = "")

@@ -30,8 +30,8 @@ public sealed class WorkbenchVisualRenderTests
         + "^FO40,40^GB732,1138,4^FS\n"
         + "^FO70,80^A0N,48,48^FDYES VIRTUAL PRINTER^FS\n"
         + "^FO70,150^A0N,28,28^FDORDER #YVP-2026-104  |  EXPRESS^FS\n"
-        + "^FO70,220^BY3^BCN,120,Y,N,N^FD9400111899223847561209^FS\n"
-        + "^FO70,400^A0N,24,24^FDTO: SHENZHEN LOGISTICS HUB (BAY 12)^FS\n"
+        + "^FO70,220^BY3^BCN,120,Y,N,N^FD0000000000000000000000^FS\n"
+        + "^FO70,400^A0N,24,24^FDTO: EXAMPLE LOGISTICS HUB (BAY 01)^FS\n"
         + "^XZ\n";
 
     [AvaloniaFact]
@@ -352,7 +352,7 @@ public sealed class WorkbenchVisualRenderTests
         canvas.DrawText("YES LOGISTICS // EXPRESS", 40, 54, SKTextAlign.Left, titleFont, whitePaint);
 
         canvas.DrawText("ORDER: #YVP-2026-104", 32, 96, SKTextAlign.Left, bodyFont, fillPaint);
-        canvas.DrawText("DEST:  SHENZHEN HUB BAY-12", 32, 118, SKTextAlign.Left, bodyFont, fillPaint);
+        canvas.DrawText("DEST:  EXAMPLE HUB BAY-01", 32, 118, SKTextAlign.Left, bodyFont, fillPaint);
         canvas.DrawRect(28, 136, width - 56, 2, fillPaint);
 
         for (int i = 0; i < 42; i++)
@@ -361,7 +361,7 @@ public sealed class WorkbenchVisualRenderTests
             canvas.DrawRect(36 + (i * 8), 166, barWidth, 96, fillPaint);
         }
 
-        canvas.DrawText("9400 1118 9922 3847 5612 09", 96, 284, SKTextAlign.Left, bodyFont, fillPaint);
+        canvas.DrawText("0000 0000 0000 0000 0000 00", 96, 284, SKTextAlign.Left, bodyFont, fillPaint);
         canvas.DrawRect(28, 304, width - 56, 2, fillPaint);
         canvas.DrawText("WEIGHT: 2.40 KG   PCS: 1/1", 32, 336, SKTextAlign.Left, bodyFont, fillPaint);
 

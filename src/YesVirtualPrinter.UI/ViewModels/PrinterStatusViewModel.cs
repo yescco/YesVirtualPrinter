@@ -55,19 +55,19 @@ public sealed class PrinterStatusViewModel : ObservableObject
     }
 
     /// <summary>Raised when the user requests registering the Windows virtual printer.</summary>
-    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract per Phase D4 specification.")]
+    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract for MVVM command delegation.")]
     public event Func<Task>? RegisterRequested;
 
     /// <summary>Raised when the user requests unregistering the Windows virtual printer.</summary>
-    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract per Phase D4 specification.")]
+    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract for MVVM command delegation.")]
     public event Func<Task>? UnregisterRequested;
 
     /// <summary>Raised when the user toggles the loopback TCP listener.</summary>
-    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract per Phase D4 specification.")]
+    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract for MVVM command delegation.")]
     public event Func<Task>? ToggleListenerRequested;
 
     /// <summary>Raised when the user selects a Ghostscript executable path.</summary>
-    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract per Phase D4 specification.")]
+    [SuppressMessage("Design", "MA0046:Use EventHandler<TEventArgs>", Justification = "Async UI callback contract for MVVM command delegation.")]
     public event Func<Task>? SelectGhostscriptRequested;
 
     /// <summary>Gets or sets a value indicating whether the TCP listener is active.</summary>

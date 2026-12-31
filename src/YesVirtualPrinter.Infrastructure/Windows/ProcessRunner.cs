@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using YesVirtualPrinter.Core.Abstractions;
@@ -86,6 +85,14 @@ public sealed partial class ProcessRunner : IProcessRunner
             foreach (string arg in request.Arguments)
             {
                 startInfo.ArgumentList.Add(arg);
+            }
+
+            if (request.EnvironmentVariables is not null)
+            {
+                foreach (KeyValuePair<string, string> entry in request.EnvironmentVariables)
+                {
+                    startInfo.Environment[entry.Key] = entry.Value;
+                }
             }
         }
 
@@ -197,7 +204,41 @@ public sealed partial class ProcessRunner : IProcessRunner
             return arg;
         }
 
-        return string.Create(CultureInfo.InvariantCulture, $"\"{arg.Replace("\"", "\\\"", StringComparison.Ordinal)}\"");
+        var sb = new StringBuilder(arg.Length + 2);
+        sb.Append('"');
+
+        int pendingBackslashes = 0;
+        foreach (char ch in arg)
+        {
+            if (ch == '\\')
+            {
+                pendingBackslashes++;
+            }
+            else if (ch == '"')
+            {
+                sb.Append('\\', (pendingBackslashes * 2) + 1);
+                sb.Append('"');
+                pendingBackslashes = 0;
+            }
+            else
+            {
+                if (pendingBackslashes > 0)
+                {
+                    sb.Append('\\', pendingBackslashes);
+                    pendingBackslashes = 0;
+                }
+
+                sb.Append(ch);
+            }
+        }
+
+        if (pendingBackslashes > 0)
+        {
+            sb.Append('\\', pendingBackslashes * 2);
+        }
+
+        sb.Append('"');
+        return sb.ToString();
     }
 
     [LoggerMessage(EventId = 10, Level = LogLevel.Warning, Message = "Failed to start process {FileName}")]

@@ -132,6 +132,41 @@ public sealed class PrintStreamFramerTests
         frames.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task AppendChunk_WithLongMaxValueLimit_DoesNotOverflow()
+    {
+        var timeProvider = new FakeTimeProvider(TestTimeBaseline.DefaultUtcNow);
+        using var framer = new PrintStreamFramer(maxPayloadBytes: long.MaxValue, idleTimeoutMs: 500, timeProvider);
+
+        framer.AppendChunk([1, 2, 3]);
+        framer.AppendChunk([4, 5]);
+        framer.CompleteEof();
+
+        List<FrameOutput> frames = await DrainFramesAsync(framer.Frames, TestContext.Current.CancellationToken);
+
+        frames.Count.ShouldBe(1);
+        frames[0].RejectReason.ShouldBe(FrameRejectReason.None);
+        frames[0].Payload.ShouldBe([1, 2, 3, 4, 5]);
+    }
+
+    [Fact]
+    public async Task IdleFlush_WhenBoundedChannelReachesCapacity_CompletesCleanly()
+    {
+        var timeProvider = new FakeTimeProvider(TestTimeBaseline.DefaultUtcNow);
+        using var framer = new PrintStreamFramer(maxPayloadBytes: 1024, idleTimeoutMs: 100, timeProvider);
+
+        for (int i = 0; i < 65; i++)
+        {
+            framer.AppendChunk([(byte)(i + 1)]);
+            timeProvider.Advance(TimeSpan.FromMilliseconds(100));
+        }
+
+        List<FrameOutput> frames = await DrainFramesAsync(framer.Frames, TestContext.Current.CancellationToken);
+
+        frames.Count.ShouldBe(64);
+        frames.ShouldAllBe(f => f.RejectReason == FrameRejectReason.None);
+    }
+
     private static async Task<List<FrameOutput>> DrainFramesAsync(
         ChannelReader<FrameOutput> reader,
         CancellationToken cancellationToken)

@@ -45,9 +45,23 @@ public sealed class AdminTaskCommandBuilderTests
     [InlineData(@"Printer\Name")]
     [InlineData("Printer/Name")]
     [InlineData("Printer\"Name")]
+    [InlineData("Printer\u2018Name")]
+    [InlineData("Printer\u2019Name")]
+    [InlineData("Printer\u201AName")]
+    [InlineData("Printer\u201BName")]
+    [InlineData("Printer\u201CName")]
+    [InlineData("Printer\u201DName")]
+    [InlineData("Printer\u201EName")]
+    [InlineData("Printer\u201FName")]
     public void MOD_WINENV_001_2_ValidatePrinterName_WhenInvalid_ThrowsArgumentException(string invalidName)
     {
         Should.Throw<ArgumentException>(() => AdminTaskCommandBuilder.ValidatePrinterName(invalidName));
+    }
+
+    [Fact]
+    public void MOD_WINENV_001_2b_ValidatePrinterName_AllowsAsciiApostrophe()
+    {
+        Should.NotThrow(() => AdminTaskCommandBuilder.ValidatePrinterName("Bob's Virtual Printer"));
     }
 
     [Fact]

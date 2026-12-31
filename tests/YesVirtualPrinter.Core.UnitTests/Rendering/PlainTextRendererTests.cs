@@ -79,6 +79,30 @@ public sealed class PlainTextRendererTests
         parameters.TextEncodingName.ShouldBe(expectedEncoding);
     }
 
+    [Fact]
+    public async Task PlainTextSkiaRenderer_VeryTallInput_CapsCanvasHeightAt32768()
+    {
+        string text = string.Join('\n', Enumerable.Repeat("A", 2000));
+        byte[] payload = System.Text.Encoding.UTF8.GetBytes(text);
+        var renderer = new PlainTextSkiaRenderer();
+        using var tempDir = new TempDirectoryScope("plaintext-height-cap");
+
+        RenderOutput output = await renderer.RenderAsync(
+            CreateJob(payload.Length, "UTF-8"),
+            payload,
+            tempDir.DirectoryPath,
+            TestContext.Current.CancellationToken);
+
+        output.Success.ShouldBeTrue(output.ErrorMessage);
+        output.Pages.Count.ShouldBe(1);
+        output.Pages[0].PixelHeight.ShouldBeLessThanOrEqualTo(32_768);
+        output.Pages[0].PixelHeight.ShouldBeGreaterThan(30_000);
+
+        using SKBitmap? bitmap = SKBitmap.Decode(output.Pages[0].ImagePath);
+        bitmap.ShouldNotBeNull();
+        bitmap.Height.ShouldBe(output.Pages[0].PixelHeight);
+    }
+
     private static PrintJob CreateJob(int payloadLength, string encodingName) => new()
     {
         Id = Guid.NewGuid(),

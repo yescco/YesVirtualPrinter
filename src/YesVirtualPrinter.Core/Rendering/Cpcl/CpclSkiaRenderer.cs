@@ -13,6 +13,8 @@ namespace YesVirtualPrinter.Core.Rendering.Cpcl;
 /// </summary>
 public sealed class CpclSkiaRenderer : IPrintRenderer
 {
+    private const int MaxRenderedPages = 100;
+
     /// <inheritdoc />
     public bool CanRender(DetectedProtocol protocol)
         => protocol == DetectedProtocol.Cpcl;
@@ -39,10 +41,11 @@ public sealed class CpclSkiaRenderer : IPrintRenderer
             pages = [new CpclPage(576, 200, [])];
         }
 
+        int pageCount = Math.Min(pages.Count, MaxRenderedPages);
         Directory.CreateDirectory(pageOutputDir);
-        var renderedPages = new List<RenderedPage>(pages.Count);
+        var renderedPages = new List<RenderedPage>(pageCount);
 
-        for (int i = 0; i < pages.Count; i++)
+        for (int i = 0; i < pageCount; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             CpclPage page = pages[i];

@@ -8,6 +8,8 @@ namespace YesVirtualPrinter.Core.Framing;
 /// </summary>
 public sealed class PrintStreamFramer : IDisposable
 {
+    private const int ChannelCapacity = 64;
+
     private readonly long _maxPayloadBytes;
     private readonly TimeSpan _idleTimeout;
     private readonly TimeProvider _timeProvider;
@@ -35,10 +37,11 @@ public sealed class PrintStreamFramer : IDisposable
         _maxPayloadBytes = maxPayloadBytes;
         _idleTimeout = TimeSpan.FromMilliseconds(idleTimeoutMs);
         _timeProvider = timeProvider;
-        _channel = Channel.CreateUnbounded<FrameOutput>(new UnboundedChannelOptions
+        _channel = Channel.CreateBounded<FrameOutput>(new BoundedChannelOptions(ChannelCapacity)
         {
             SingleReader = false,
             SingleWriter = true,
+            FullMode = BoundedChannelFullMode.Wait,
         });
         _idleTimer = _timeProvider.CreateTimer(
             static state => ((PrintStreamFramer)state!).OnIdleTimerFired(),
@@ -78,12 +81,12 @@ public sealed class PrintStreamFramer : IDisposable
             }
 
             long currentLength = _buffer?.Length ?? 0;
-            if (currentLength + chunk.Length > _maxPayloadBytes)
+            if (chunk.Length > _maxPayloadBytes - currentLength)
             {
                 _idleTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
                 ReleaseBufferNoLock();
                 _completed = true;
-                _channel.Writer.TryWrite(new FrameOutput(null, FrameRejectReason.PayloadTooLarge));
+                _ = _channel.Writer.TryWrite(new FrameOutput(null, FrameRejectReason.PayloadTooLarge));
                 _channel.Writer.TryComplete();
                 return;
             }
@@ -172,7 +175,12 @@ public sealed class PrintStreamFramer : IDisposable
 
         byte[] payload = _buffer.ToArray();
         ReleaseBufferNoLock();
-        _channel.Writer.TryWrite(new FrameOutput(payload, FrameRejectReason.None));
+        if (!_channel.Writer.TryWrite(new FrameOutput(payload, FrameRejectReason.None)))
+        {
+            _completed = true;
+            _idleTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _channel.Writer.TryComplete();
+        }
     }
 
     private void ReleaseBufferNoLock()

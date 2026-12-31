@@ -25,7 +25,11 @@ public static class AdminTaskCommandBuilder
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(printerName);
 
-        if (printerName.Any(static ch => char.IsControl(ch) || ch is '\\' or '/' or '"'))
+        if (printerName.Any(static ch =>
+                char.IsControl(ch)
+                || ch is '\\' or '/' or '"'
+                    or '\u2018' or '\u2019' or '\u201A' or '\u201B'
+                    or '\u201C' or '\u201D' or '\u201E' or '\u201F'))
         {
             throw new ArgumentException("Printer name contains invalid control or path/quote characters.", nameof(printerName));
         }

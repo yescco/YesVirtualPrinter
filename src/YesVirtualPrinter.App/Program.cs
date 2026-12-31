@@ -113,7 +113,7 @@ public partial class Program
     }
 
     private static bool HasAdminTaskFlag(string[] args)
-        => args.Any(static a => string.Equals(a, "--admin-task", StringComparison.OrdinalIgnoreCase));
+        => args.Length > 0 && string.Equals(args[0], "--admin-task", StringComparison.OrdinalIgnoreCase);
 
     private static async Task<AdminTaskResult> ExecuteAdminActionAsync(
         string[] args,

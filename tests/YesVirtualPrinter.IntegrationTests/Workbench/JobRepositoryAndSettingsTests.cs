@@ -137,6 +137,69 @@ public sealed class JobRepositoryAndSettingsTests
         Directory.EnumerateFiles(tempDir.DirectoryPath, "*.tmp", SearchOption.AllDirectories).ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task JsonSettingsStore_SanitizesOutOfRangeAndInvalidSettingsOnLoad()
+    {
+        using var tempDir = new TempDirectoryScope("settings-sanitize");
+        var store = new JsonSettingsStore(tempDir.DirectoryPath);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        string settingsPath = Path.Combine(tempDir.DirectoryPath, "settings.json");
+        await File.WriteAllTextAsync(
+            settingsPath,
+            """
+            {
+              "listenPort": 70000,
+              "idleFrameTimeoutMs": 5,
+              "maxPayloadBytes": 9999999999,
+              "maxHistoryJobs": 0,
+              "defaultPostScriptDpi": 1200,
+              "defaultZplDpmm": 10,
+              "defaultEscPosPaperWidthMm": 72,
+              "postScriptTimeout": "00:00:00",
+              "labelaryPageTimeout": "00:10:00"
+            }
+            """,
+            ct);
+
+        AppSettings sanitized = await store.LoadAsync(ct);
+
+        sanitized.ListenPort.ShouldBe(9100);
+        sanitized.IdleFrameTimeoutMs.ShouldBe(50);
+        sanitized.MaxPayloadBytes.ShouldBe(268_435_456);
+        sanitized.MaxHistoryJobs.ShouldBe(100);
+        sanitized.DefaultPostScriptDpi.ShouldBe(600);
+        sanitized.DefaultZplDpmm.ShouldBe(8);
+        sanitized.DefaultEscPosPaperWidthMm.ShouldBe(80);
+        sanitized.PostScriptTimeout.ShouldBe(TimeSpan.FromSeconds(30));
+        sanitized.LabelaryPageTimeout.ShouldBe(TimeSpan.FromMinutes(2));
+
+        await File.WriteAllTextAsync(
+            settingsPath,
+            """
+            {
+              "listenPort": 0,
+              "idleFrameTimeoutMs": -10,
+              "maxPayloadBytes": -5,
+              "maxHistoryJobs": 5000,
+              "defaultPostScriptDpi": -1,
+              "postScriptTimeout": "00:00:00.010",
+              "labelaryPageTimeout": "-00:00:01"
+            }
+            """,
+            ct);
+
+        AppSettings sanitizedFallbacks = await store.LoadAsync(ct);
+
+        sanitizedFallbacks.ListenPort.ShouldBe(9100);
+        sanitizedFallbacks.IdleFrameTimeoutMs.ShouldBe(500);
+        sanitizedFallbacks.MaxPayloadBytes.ShouldBe(104_857_600);
+        sanitizedFallbacks.MaxHistoryJobs.ShouldBe(1000);
+        sanitizedFallbacks.DefaultPostScriptDpi.ShouldBe(150);
+        sanitizedFallbacks.PostScriptTimeout.ShouldBe(TimeSpan.FromMilliseconds(50));
+        sanitizedFallbacks.LabelaryPageTimeout.ShouldBe(TimeSpan.FromSeconds(15));
+    }
+
     private static SqliteJobRepository CreateRepository(string dataDir, TimeProvider timeProvider, FakeLogGuard logGuard)
         => new(dataDir, timeProvider, LoggerFactoryExtensions.CreateLogger<SqliteJobRepository>(logGuard));
 

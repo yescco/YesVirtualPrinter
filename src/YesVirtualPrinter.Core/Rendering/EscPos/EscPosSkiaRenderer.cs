@@ -19,6 +19,7 @@ public sealed class EscPosSkiaRenderer : IPrintRenderer
     private const float HorizontalPadding = 12f;
     private const float VerticalPadding = 16f;
     private const int MinCanvasHeight = 64;
+    private const int MaxCanvasHeight = 32_768;
 
     /// <inheritdoc />
     public bool CanRender(DetectedProtocol protocol)
@@ -45,7 +46,10 @@ public sealed class EscPosSkiaRenderer : IPrintRenderer
         IReadOnlyList<EscPosInstruction> instructions = EscPosParser.Parse(rawPayload, encoding);
 
         List<LayoutElement> elements = BuildLayout(instructions, canvasWidth);
-        int totalHeight = Math.Max(MinCanvasHeight, (int)Math.Ceiling(VerticalPadding + elements.Sum(static e => e.Height) + VerticalPadding));
+        int totalHeight = Math.Clamp(
+            (int)Math.Ceiling(VerticalPadding + elements.Sum(static e => e.Height) + VerticalPadding),
+            MinCanvasHeight,
+            MaxCanvasHeight);
 
         Directory.CreateDirectory(pageOutputDir);
         string outputPath = Path.Combine(pageOutputDir, "page_0001.png");
@@ -58,6 +62,11 @@ public sealed class EscPosSkiaRenderer : IPrintRenderer
         foreach (LayoutElement element in elements)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (cursorY >= totalHeight)
+            {
+                break;
+            }
+
             element.Draw(canvas, canvasWidth, cursorY);
             cursorY += element.Height;
         }
@@ -75,73 +84,98 @@ public sealed class EscPosSkiaRenderer : IPrintRenderer
         var elements = new List<LayoutElement>();
         var currentLineRuns = new List<EscPosInstruction.TextRun>();
         float maxContentWidth = canvasWidth - (HorizontalPadding * 2f);
+        float accumulatedHeight = VerticalPadding * 2f;
 
         foreach (EscPosInstruction instruction in instructions)
         {
+            if (accumulatedHeight >= MaxCanvasHeight)
+            {
+                currentLineRuns.Clear();
+                break;
+            }
+
             switch (instruction)
             {
                 case EscPosInstruction.TextRun run:
                     currentLineRuns.Add(run);
                     if (run.EndsWithNewLine)
                     {
-                        AddWrappedTextLines(currentLineRuns, maxContentWidth, elements);
+                        AddWrappedTextLines(currentLineRuns, maxContentWidth, elements, ref accumulatedHeight);
                         currentLineRuns.Clear();
                     }
                     break;
 
                 case EscPosInstruction.RasterBitmap raster:
-                    FlushPendingRuns(currentLineRuns, maxContentWidth, elements);
+                    FlushPendingRuns(currentLineRuns, maxContentWidth, elements, ref accumulatedHeight);
                     float rasterHeight = (raster.HeightPixels * raster.ScaleY) + 8f;
-                    elements.Add(new RasterBitmapElement(raster, rasterHeight));
+                    TryAddElement(elements, ref accumulatedHeight, new RasterBitmapElement(raster, rasterHeight));
                     break;
 
                 case EscPosInstruction.BitImage bitImage:
-                    FlushPendingRuns(currentLineRuns, maxContentWidth, elements);
+                    FlushPendingRuns(currentLineRuns, maxContentWidth, elements, ref accumulatedHeight);
                     float bitHeight = (bitImage.BytesPerColumn * 8) + 8f;
-                    elements.Add(new BitImageElement(bitImage, bitHeight));
+                    TryAddElement(elements, ref accumulatedHeight, new BitImageElement(bitImage, bitHeight));
                     break;
 
                 case EscPosInstruction.Barcode barcode:
-                    FlushPendingRuns(currentLineRuns, maxContentWidth, elements);
+                    FlushPendingRuns(currentLineRuns, maxContentWidth, elements, ref accumulatedHeight);
                     float barcodeHeight = Math.Clamp(barcode.BarHeightDots, 48, 160) + 28f;
-                    elements.Add(new BarcodeElement(barcode, barcodeHeight));
+                    TryAddElement(elements, ref accumulatedHeight, new BarcodeElement(barcode, barcodeHeight));
                     break;
 
                 case EscPosInstruction.QrCode qrCode:
-                    FlushPendingRuns(currentLineRuns, maxContentWidth, elements);
+                    FlushPendingRuns(currentLineRuns, maxContentWidth, elements, ref accumulatedHeight);
                     int qrSize = Math.Clamp(qrCode.ModuleSize * 29, 120, Math.Min(240, (int)maxContentWidth));
-                    elements.Add(new QrCodeElement(qrCode, qrSize + 16f, qrSize));
+                    TryAddElement(elements, ref accumulatedHeight, new QrCodeElement(qrCode, qrSize + 16f, qrSize));
                     break;
 
                 case EscPosInstruction.CutLine:
-                    FlushPendingRuns(currentLineRuns, maxContentWidth, elements);
-                    elements.Add(new CutLineElement(24f));
+                    FlushPendingRuns(currentLineRuns, maxContentWidth, elements, ref accumulatedHeight);
+                    TryAddElement(elements, ref accumulatedHeight, new CutLineElement(24f));
                     break;
             }
         }
 
-        FlushPendingRuns(currentLineRuns, maxContentWidth, elements);
+        FlushPendingRuns(currentLineRuns, maxContentWidth, elements, ref accumulatedHeight);
         return elements;
+    }
+
+    private static bool TryAddElement(
+        List<LayoutElement> elements,
+        ref float accumulatedHeight,
+        LayoutElement element)
+    {
+        if (accumulatedHeight >= MaxCanvasHeight)
+        {
+            return false;
+        }
+
+        elements.Add(element);
+        accumulatedHeight += element.Height;
+        return accumulatedHeight < MaxCanvasHeight;
     }
 
     private static void FlushPendingRuns(
         List<EscPosInstruction.TextRun> runs,
         float maxContentWidth,
-        List<LayoutElement> elements)
+        List<LayoutElement> elements,
+        ref float accumulatedHeight)
     {
-        if (runs.Count == 0)
+        if (runs.Count == 0 || accumulatedHeight >= MaxCanvasHeight)
         {
+            runs.Clear();
             return;
         }
 
-        AddWrappedTextLines(runs, maxContentWidth, elements);
+        AddWrappedTextLines(runs, maxContentWidth, elements, ref accumulatedHeight);
         runs.Clear();
     }
 
     private static void AddWrappedTextLines(
         List<EscPosInstruction.TextRun> runs,
         float maxContentWidth,
-        List<LayoutElement> elements)
+        List<LayoutElement> elements,
+        ref float accumulatedHeight)
     {
         EscPosInstruction.TextRun primary = runs[^1];
         string combined = string.Concat(runs.Select(static r => r.Text));
@@ -149,7 +183,7 @@ public sealed class EscPosSkiaRenderer : IPrintRenderer
         if (string.IsNullOrEmpty(combined))
         {
             float emptyHeight = (BaseFontSize * Math.Max(1, primary.HeightScale)) + LineSpacing;
-            elements.Add(new TextLineElement(string.Empty, primary, emptyHeight));
+            TryAddElement(elements, ref accumulatedHeight, new TextLineElement(string.Empty, primary, emptyHeight));
             return;
         }
 
@@ -163,7 +197,11 @@ public sealed class EscPosSkiaRenderer : IPrintRenderer
             float width = FontFallbackProvider.MeasureTextWidth(candidate, effectiveFontSize, primary.Bold) * scaleX;
             if (sb.Length > 0 && width > maxContentWidth)
             {
-                elements.Add(new TextLineElement(sb.ToString(), primary, effectiveFontSize + LineSpacing));
+                if (!TryAddElement(elements, ref accumulatedHeight, new TextLineElement(sb.ToString(), primary, effectiveFontSize + LineSpacing)))
+                {
+                    return;
+                }
+
                 sb.Clear();
             }
 
@@ -172,7 +210,7 @@ public sealed class EscPosSkiaRenderer : IPrintRenderer
 
         if (sb.Length > 0)
         {
-            elements.Add(new TextLineElement(sb.ToString(), primary, effectiveFontSize + LineSpacing));
+            TryAddElement(elements, ref accumulatedHeight, new TextLineElement(sb.ToString(), primary, effectiveFontSize + LineSpacing));
         }
     }
 
